@@ -192,3 +192,14 @@ test('Senast hämtad avser senaste tidpunkt, inte största textvärde',async()=>
  t.db.prepare("UPDATE dokument SET hamtad_tid='2026-01-05T10:00:00Z' WHERE id='d'").run();
  assert.match(await t.view('/'),/Senast hämtad: 5 jan\. 2026</);
 });
+test('Granskning, granskningsblad och rättelse visar samma beslut som ärendesidan',async()=>{
+ const t=setup();
+ t.handelse('h2','2026-02-02','Andra testbeslutet','§ 92');
+ t.handelse('h3','2026-02-02','Tredje testbeslutet','§ 93'); // samma dag, senare i ordningen
+ assert.match(await t.view('/arende/a'),/<dt>Paragraf<\/dt><dd>§ 93</);
+ const audit=await t.view('/granska/a');
+ assert.match(audit,/Tredje testbeslutet/);
+ assert.doesNotMatch(audit,/Första testbeslutet|Andra testbeslutet/);
+ assert.match(await t.view('/arende/a?blad=1'),/Tredje testbeslutet/);
+ assert.match(await t.view('/rattelser?arende=a'),/§ 93/);
+});

@@ -104,7 +104,7 @@ async function watchPage(db){
  <template id="events">${events.map(r=>`<div data-entry="${esc(r.id)}">${caseCard(r)}</div>`).join('')}</template>`;
 }
 async function correctionPage(db,params){
- const [row]=await query(db,caseSelect+' WHERE a.id=? ORDER BY h.datum DESC LIMIT 1',params.get('arende')||'');
+ const [row]=await query(db,caseSelect+' WHERE a.id=? ORDER BY h.datum DESC,h.id DESC LIMIT 1',params.get('arende')||'');
  const reference=row?[row.rubrik,row.diarienummer,row.organ,row.datum,row.paragraf,pageLabel(row),pageLink(row)].join('\n'):'';
  return heading('Källkontroll','Rättelser','Skriv en rättelsenotering och ladda ner den för egen granskning.')+
  `<section class="row"><h2>Rättelsenotering</h2>
@@ -117,7 +117,7 @@ async function correctionPage(db,params){
 
 // Generate a blank review sheet on demand without recording a review.
 async function reviewSheet(db,id,origin){
- const [r]=await query(db,caseSelect+' WHERE a.id=? ORDER BY h.datum DESC LIMIT 1',id);
+ const [r]=await query(db,caseSelect+' WHERE a.id=? ORDER BY h.datum DESC,h.id DESC LIMIT 1',id);
  if(!r)return new Response('Ärendet saknas.',{status:404});
  const proposals=await query(db,proposalSelect+' WHERE a.id=? ORDER BY d.datum,f.id',id);
  const notes=await query(db,'SELECT j.*,d.url_original FROM protokolljustering j JOIN dokument d ON d.id=j.dokument_id WHERE d.mote_id=? ORDER BY j.pdf_sida',r.mote_id);
@@ -148,8 +148,10 @@ const auditPath=id=>'/granska/'+encodeURIComponent(id);
 const auditLink=id=>startLink(auditPath(id),'Granska','review');
 const outcomes=['Stämmer','Behöver rättas','Kan inte avgöras'];
 async function auditPage(db,id){
- const [rows,docs]=await Promise.all([query(db,caseSelect+' ORDER BY h.datum DESC,a.id'),query(db,nationalSelect+' ORDER BY d.datum DESC,d.id')]);
- const all=[...new Map([...rows,...docs].map(r=>[r.id,r])).values()];
+ const [rows,docs]=await Promise.all([query(db,caseSelect+' ORDER BY h.datum DESC,a.id,h.id DESC'),query(db,nationalSelect+' ORDER BY d.datum DESC,d.id')]);
+ // En post per ärende: den senaste händelsen, samma som ärendesidan visar.
+ const seen=new Set();
+ const all=[...rows,...docs].filter(r=>!seen.has(r.id)&&seen.add(r.id));
  const intro='<p class="meta">Dina bedömningar sparas bara i den här webbläsaren. De ändrar varken källtext eller granskningsstatus. Exportera journalen innan du rensar webbläsarens data.</p><noscript>JavaScript krävs för att spara lokala bedömningar.</noscript>';
  const exportBtn='<button type="button" class="secondary" data-journal>Exportera journal</button>';
  if(!id)return {title:'Granskningscentral',body:heading('Egen granskning','Granskningscentral','Jämför uppgifterna med originalen och dokumentera din bedömning.')+intro+
