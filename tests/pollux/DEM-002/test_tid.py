@@ -222,6 +222,27 @@ class AndradHash(Grund):
         self.assertEqual((self.rad('A')['antal_anteckningar'], self.rad('B')['antal_anteckningar']), (1, 0))
 
 
+class Historik(Grund):
+    def prova_ersattning(self, fraga, varden):
+        self.anteckna('1', text='första')
+        fore = [tuple(r) for r in self.q('SELECT * FROM dem_granskningsbelagg')]
+        with self.assertRaises(sqlite3.Error):
+            self.q(fraga, varden)
+        self.assertEqual([tuple(r) for r in self.q('SELECT * FROM dem_granskningsbelagg')], fore)
+
+    def test_insert_or_replace_kan_inte_skriva_over(self):
+        for verb in ['INSERT OR REPLACE', 'REPLACE']:
+            with self.subTest(verb=verb):
+                self.setUp()
+                self.prova_ersattning(verb + " INTO dem_granskningsbelagg(id,dokument_id,dokument_sha256,referens,anteckning) VALUES('1','A',?,'test','ny')", (HASH_A,))
+
+    def test_insert_or_replace_med_rowid_kan_inte_skriva_over(self):
+        self.prova_ersattning("INSERT OR REPLACE INTO dem_granskningsbelagg(rowid,id,dokument_id,dokument_sha256,referens,anteckning) VALUES(1,'2','A',?,'test','ny')", (HASH_A,))
+
+    def test_upsert_kan_inte_skriva_over(self):
+        self.prova_ersattning("INSERT INTO dem_granskningsbelagg(id,dokument_id,dokument_sha256,referens,anteckning) VALUES('1','A',?,'test','ny') ON CONFLICT(id) DO UPDATE SET anteckning=excluded.anteckning", (HASH_A,))
+
+
 if __name__ == '__main__':
     print('SQLite', sqlite3.sqlite_version)
     unittest.main()

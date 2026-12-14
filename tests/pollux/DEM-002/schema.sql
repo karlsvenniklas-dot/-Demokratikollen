@@ -8,10 +8,14 @@ CREATE TABLE dem_granskningsbelagg (
  anteckning TEXT NOT NULL CHECK(length(trim(anteckning))>0),
  skapad_utc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
  granskningsstatus TEXT NOT NULL DEFAULT 'OGRANSKAD' CHECK(granskningsstatus='OGRANSKAD')
-);
+) WITHOUT ROWID; -- Utan dolt rowid som REPLACE kan skriva över.
 CREATE INDEX dem_gb_doc ON dem_granskningsbelagg(dokument_id,dokument_sha256,belagg_id);
 CREATE TRIGGER dem_gb_insert BEFORE INSERT ON dem_granskningsbelagg
 BEGIN
+ -- INSERT OR REPLACE tar bort gamla rader utan att köra dem_gb_delete.
+ SELECT CASE WHEN EXISTS (
+   SELECT 1 FROM dem_granskningsbelagg WHERE id=NEW.id
+ ) THEN RAISE(ABORT,'Anteckningens id finns redan') END;
  SELECT CASE WHEN NOT EXISTS (
    SELECT 1 FROM dokument WHERE id=NEW.dokument_id AND lower(sha256)=NEW.dokument_sha256
  ) THEN RAISE(ABORT,'Dokumentversion saknas eller avviker') END;
