@@ -1,0 +1,126 @@
+// Read-only search over the pilot. FTS5 covers indexed cases, while the
+// supplementary fields (including document metadata) stay in their source tables.
+const fold=s=>String(s??'').normalize('NFC').toLocaleLowerCase('sv');
+const words=s=>fold(s).match(/[\p{L}\p{N}]+/gu)||[];
+function highlight(value,terms){
+ const raw=String(value??'');
+ if(!terms.length)return esc(raw);
+ const pieces=raw.split(/([\p{L}\p{N}]+)/gu);
+ return pieces.map((s,i)=>i%2&&terms.some(t=>fold(s).startsWith(t))?'<mark>'+esc(s)+'</mark>':esc(s)).join('');
+}
+const proposalSelect=`SELECT a.id,a.rubrik,a.diarienummer,o.niva,o.omrade_kod,
+  f.id AS proposal,f.organ_namn AS organ,f.paragraf,f.sida,f.text AS proposalText,
+  e.ordalydelse,e.textmetod,e.tryckt_sida,e.tryckt_slutsida,d.url_original,d.titel AS dokument,d.doktyp,d.mote_id,
+  d.datum,h.datum AS citedDate,h.paragraf AS citedSection,'OGRANSKAD' AS granskningsstatus,
+  f.dokument_id,'Förslag till beslut' AS process
+  FROM forslag f JOIN arendehandelse h ON h.id=f.handelse_id JOIN arende a ON a.id=h.arende_id
+  JOIN organ o ON a.organ_id=o.id JOIN dokument d ON d.id=COALESCE(f.dokument_id,h.dokument_id)
+  LEFT JOIN belagg e ON e.objekt_id=f.id AND e.objekt_typ='FORSLAG' AND e.dokument_id=d.id AND e.sida=f.sida`;
+function withProposalSource(r){
+ if(!r.dokument_id){
+   r.dateLabel='Återges i protokoll '+date(r.citedDate);
+   r.paragraf=r.paragraf||r.citedSection;
+ }
+ if(r.doktyp==='TJÄNSTESKRIVELSE') r.paragraf='Tjänsteskrivelse';
+ return r;
+}
+function matchRecord(r,terms,phrase,rank,area) {
+ const id=r.diarienummer||r.beteckning;
+ // Preserve structured identifiers instead of matching separate number prefixes.
+ const ref=phrase.match(/\b(\d{4}\/\d{2})\s*:\s*([a-zåäö]*\d+)\b/u);
+ if(ref&&fold(r.beteckning)!==ref[1]+':'+ref[2])return null;
+ const section=phrase.match(/§\s*(\d+)\b/u);
+ if(section&&fold(r.paragraf).replace(/\s/g,'')!=='§'+section[1])return null;
+ const exactDate=phrase.match(/\b\d{4}-\d{2}-\d{2}\b/);
+ if(exactDate&&![r.datum,r.datum_i_dokumentet].includes(exactDate[0]))return null;
+ const fields=[id,r.extern_id,r.rubrik||r.titel,r.organ,area,r.paragraf,r.doktyp,r.motionarer,r.datum,r.datum_i_dokumentet,
+   r.protokollrubrik,r.ordalydelse,r.villkor_ordagrant,r.ur_arendebeskrivningen,r.proposalText||r.beslutstext];
+ const source=fields.map(fold).join(' ');
+ if(terms.length&&rank==null){
+   const parts=words(source);
+   if(!terms.every(t=>parts.some(p=>p.startsWith(t))))return null;
+ }
+ let score=0;
+ if(terms.length){
+  if([id,r.extern_id,r.titel,r.rubrik].some(x=>fold(x)===phrase))score=100;
+  else if(fields.some(x=>fold(x).includes(phrase)))score=60;
+  if(fold(r.rubrik||r.titel).includes(phrase))score+=10;
+  if(rank!=null)score+=5-rank/1000;
+ }
+ return {...r,score};
+}
+function excerpt(r,terms){
+ if(!terms.length)return '';
+ const fields=[['Protokollets rubrik',r.protokollrubrik],['Ordalydelse',r.ordalydelse],['Villkor',r.villkor_ordagrant],['Ur ärendebeskrivningen · omskrivning',r.ur_arendebeskrivningen],['Omskrivning',r.beslutstext||r.proposalText]];
+ for(const [label,s] of fields) {
+  if(!s)continue;
+  const start=[...fold(s).matchAll(/[\p{L}\p{N}]+/gu)].find(m=>terms.some(t=>m[0].startsWith(t)))?.index;
+  if(start==null) continue;
+  const from=Math.max(0,start-60),to=from+215;
+  return `<p class="excerpt"><strong>${label}</strong> · ${from?'…':''}${highlight(s.slice(from,to),terms)}${s.length>to?'…':''}</p>`;
+ }
+ return '';
+}
+async function searchPage(db,params) {
+ const keys=['niva','omrade','organ','fran','till','doktyp','processtatus','granskningsstatus'];
+ const values=Object.fromEntries(keys.map(k=>[k,(params.get(k)||'').slice(0,160)]));
+ const term=(params.get('q')||'').trim().normalize('NFC').slice(0,160);
+ const tokens=[...new Set(words(term))];
+ const [cases,proposals,docs,areas,fts]=await Promise.all([
+  query(db,caseSelect),
+  query(db,proposalSelect),
+  query(db,nationalSelect),
+  query(db,"SELECT * FROM omrade WHERE aktiv=1 ORDER BY namn"),
+  tokens.length&&tokens.length<=20?query(db,'SELECT handelse_id FROM sok_index WHERE sok_index MATCH ? ORDER BY bm25(sok_index,5,1,1,1)',tokens.map(t=>'"'+t+'"*').join(' AND ')):[]
+ ]);
+ const ranks=new Map(fts.map((r,i)=>[r.handelse_id,i]));
+ const areasByCode=new Map(areas.map(r=>[r.scb_kod,areaName(r)]));
+ const all=[...cases,...proposals.map(withProposalSource),...docs];
+ const dates=all.map(r=>r.datum).filter(Boolean).sort();
+ const options=(set)=>[...new Set(set.filter(Boolean))].sort((a,b)=>a.localeCompare(b,'sv')).map(s=>[s,s]);
+ const labels={
+  niva:['Nivå',Object.entries(levels)],
+  omrade:['Område',Array.from(areasByCode)],
+  organ:['Organ',options(all.map(x=>x.organ))],
+  doktyp:['Dokumenttyp',options(all.map(x=>x.doktyp)).map(([k])=>[k,({PROTOKOLL:'Protokoll',TJÄNSTESKRIVELSE:'Tjänsteskrivelse'})[k]||k])],
+  processtatus:['Processtatus',options([...all.map(x=>x.process),'Preliminärt beslut','Under beredning'])],
+  granskningsstatus:['Granskningsstatus',[['OGRANSKAD','Ogranskad'],['VERIFIERAD','Verifierad']]]
+ };
+ const select=k=>{
+  const [label,choices]=labels[k];
+  return `<label>${label}<select name="${k}"><option value="">Alla</option>${choices.map(([val,s])=>`<option value="${esc(val)}"${val===values[k]?' selected':''}>${esc(s)}</option>`).join('')}</select></label>`;
+ };
+ const mapping={omrade:'omrade_kod',processtatus:'process'};
+ const invalidDate=values.fran&&values.till&&values.till<values.fran;
+ const active=keys.filter(k=>values[k]);
+ const results=(invalidDate||term&&!tokens.length?[]:all).filter(r=>active.every(k=>{
+   if(k==='fran')return r.datum&&r.datum>=values.fran;
+   if(k==='till')return r.datum&&r.datum<=values.till;
+   return values[k]===r[mapping[k]||k];
+ })).map(r=>matchRecord(r,tokens,fold(term),ranks.get(r.handelse_id),areasByCode.get(r.omrade_kod))).filter(Boolean);
+ const sort=['aldst','senast'].includes(params.get('sort'))?params.get('sort'):'relevans';
+ results.sort((a,b)=>sort==='aldst'?newest(b,a):sort==='senast'?newest(a,b):b.score-a.score||newest(a,b));
+ const pageSize=12,pages=Math.max(1,Math.ceil(results.length/pageSize));
+ const page=Math.min(pages,Math.max(1,parseInt(params.get('sida'),10)||1));
+ const address=(key,value)=>{
+  const qs=new URLSearchParams();
+  if(term)qs.set('q',term);
+  for(const k of active)qs.set(k,values[k]);
+  if(sort!=='relevans')qs.set('sort',sort);
+  if(value)qs.set(key,value);else qs.delete(key);
+  return '/sok?'+qs+'#resultat';
+ };
+ const cards=results.slice((page-1)*pageSize,page*pageSize).map(r=>r.niva==='STAT'?documentCard(r,tokens):caseCard(r,tokens,excerpt(r,tokens))).join('');
+ return heading('Kommun, region och stat','Sök i Demokratikollen')+`<form class="searchpanel" action="/sok" role="search">
+ <div class="quicksearch">${icon('search',22)}<label class="sr" for="sokord">Sökord</label><input id="sokord" type="search" name="q" maxlength="160" placeholder="Ämne eller nummer" value="${esc(term)}"><button>Sök</button></div>
+ <details ${active.length?'open':''}><summary>${icon('filter')} Filter${active.length?' ('+active.length+')':''}</summary>
+ <div class="filters">${Object.keys(labels).map(select).join('')}
+ <label>Från datum<input type="date" name="fran" value="${esc(values.fran)}"></label><label>Till datum<input type="date" name="till" value="${esc(values.till)}"></label></div>
+ <div class="tools"><button>Visa träffar</button>${link('/sok','Rensa sökning')}</div></details>
+ </form>
+ <p class="meta">Sökningen omfattar inlagda ärenden, förslag och uppgifter om riksdagsdokument${dates.length?' från '+date(dates[0])+' till '+date(dates.at(-1)):''}. Förslag och beslut visas var för sig. Datumfiltret gäller källans datum. Hela PDF-filer ingår inte.</p>
+ <section id="resultat"><div class="section-title"><h2>${results.length} ${results.length===1?'träff':'träffar'}</h2><nav class="switch" aria-label="Sortering">${[['relevans','Relevans'],['senast','Nyast'],['aldst','Äldst']].map(([k,name])=>`<a href="${esc(address('sort',k))}" ${sort===k?'aria-current="true"':''}>${name}</a>`).join('')}</nav></div>
+ ${active.length?`<div class="tools facets">${active.map(k=>`<a class="secondary" href="${esc(address(k,''))}"><span class="sr">Ta bort filter </span>${esc(labels[k]?.[1].find(([v])=>v===values[k])?.[1]||((k==='fran'?'Från ':k==='till'?'Till ':'')+values[k]))}${icon('close',17)}</a>`).join('')}</div>`:''}
+ ${cards||box(invalidDate?'Kontrollera datumintervallet':'Inga träffar i det insamlade materialet.',invalidDate?'Från datum måste vara samma dag som eller tidigare än Till datum.':'Det betyder inte att inget har hänt. Prova ett kortare sökord eller ta bort ett filter.')}
+ ${pages>1?`<nav class="pager" aria-label="Resultatsidor">${page>1?link(address('sida',page-1),'Föregående'):''} Sida ${page} av ${pages} ${page<pages?link(address('sida',page+1),'Nästa'):''}</nav>`:''}</section>`;
+}

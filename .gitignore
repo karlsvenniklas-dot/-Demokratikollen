@@ -1,0 +1,11 @@
+dist/
+.env*
+.dev.vars*
+.openai/
+.wrangler/
+*.db
+*.sqlite*
+*.log
+*.zip
+__pycache__/
+.claude/settings.local.json
