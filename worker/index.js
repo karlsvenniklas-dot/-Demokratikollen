@@ -86,7 +86,8 @@ async function areaPage(db, level, slug, tab) {
     tab==='kallor' ? query(db,`SELECT l.* FROM protokollsokning l JOIN kalla k ON k.id=l.kalla_id
       WHERE k.omrade_kod=? ORDER BY l.motesdatum`,area.scb_kod) : [],
     tab==='kallor' && slug==='laholm' ? query(db,`SELECT d.id,d.titel,
-      (SELECT max(h.hamtad_tid) FROM protokollhamtning h WHERE h.url=d.url_original) AS hamtad
+      (SELECT h.hamtad_tid FROM protokollhamtning h WHERE h.url=d.url_original
+        ORDER BY julianday(h.hamtad_tid) DESC,h.hamtad_tid DESC LIMIT 1) AS hamtad
       FROM dokument d JOIN kalla k ON k.id=d.kalla_id WHERE k.omrade_kod=? ORDER BY d.datum`,area.scb_kod) : []
   ]);
   const base = areaPath(area);

@@ -180,3 +180,15 @@ test('Ogiltigt datum i ett riksdagsdokument stoppar inte sidan',async()=>{
  t.db.prepare("UPDATE dokument SET datum_i_dokumentet='2026-01-02' WHERE id='rd-T'").run();
  assert.match(await t.view('/nationellt'),/Datum i dokumentet: 2 januari 2026/);
 });
+test('Senast hämtad avser senaste tidpunkt, inte största textvärde',async()=>{
+ const t=setup();
+ const copy=(tid,n)=>t.add('protokollhamtning',{url:PDF_URL,hamtad_tid:tid,sha256:n.repeat(64)});
+ copy('okänd','a');
+ assert.match(await t.view('/kommun/laholm/kallor'),/Senast hämtad: okänd</);
+ copy('2026-01-03T00:30:00+02:00','b'); // 2 januari 22:30 UTC
+ copy('2026-01-02T23:00:00Z','c');
+ assert.match(await t.view('/kommun/laholm/kallor'),/Senast hämtad: 2026-01-02T23:00:00Z</);
+ t.add('dokument',{id:'d2',kalla_id:'laholm',titel:'Test 2',doktyp:'PROTOKOLL',url_original:PDF_URL+'?2',hamtad_tid:'okänd'});
+ t.db.prepare("UPDATE dokument SET hamtad_tid='2026-01-05T10:00:00Z' WHERE id='d'").run();
+ assert.match(await t.view('/'),/Senast hämtad: 5 jan\. 2026</);
+});

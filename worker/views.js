@@ -53,7 +53,8 @@ async function homePage(db,params) {
    query(db,"SELECT * FROM omrade WHERE aktiv=1 AND niva='KOMMUN' ORDER BY namn"),
    selected==='STAT'?[]:query(db,caseSelect+(selected?' WHERE o.niva=?':'')+' ORDER BY h.datum DESC,a.id LIMIT 5',...(selected?[selected]:[])),
    selected&&selected!=='STAT'?[]:query(db,nationalSelect+' ORDER BY d.datum DESC,d.id LIMIT 5'),
-   query(db,`SELECT k.niva,max(d.hamtad_tid) AS stamp FROM dokument d JOIN kalla k ON k.id=d.kalla_id GROUP BY k.niva`),
+   // SQLite hämtar hamtad_tid från samma rad som max(julianday(...)).
+   query(db,`SELECT k.niva,d.hamtad_tid AS stamp,max(julianday(d.hamtad_tid)) AS tid FROM dokument d JOIN kalla k ON k.id=d.kalla_id WHERE d.hamtad_tid IS NOT NULL GROUP BY k.niva`),
    query(db,caseSelect+" WHERE o.niva='KOMMUN' ORDER BY h.datum DESC,a.id")
  ]);
  const rows=[...cases,...docs].sort(newest).slice(0,5);
