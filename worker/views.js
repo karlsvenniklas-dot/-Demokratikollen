@@ -24,7 +24,7 @@ function searchForm(){
 const watch=(id,name,mini=false,kind='case')=>`<button class="secondary watch${mini?' compact':''}" type="button" aria-pressed="false" data-watch="${esc(id)}" data-kind="${kind}" aria-label="Bevaka ${esc(name)}" data-label="${esc(name)}">${icon('save')}<span${mini?' class="sr"':''}>Bevaka</span></button>`;
 const levelTag=r=>`<span class="tag">${icon(levelIcons[r.niva],17)}${levels[r.niva]}</span>`;
 const docDate=d=>d.datum_api||d.datum||'uppgift saknas';
-const documentDates=d=>`<p class="meta">Datum i Riksdagens öppna data (fältet datum): ${esc(docDate(d))}${d.datum_i_dokumentet?`<br>Datum i dokumentet: ${new Intl.DateTimeFormat('sv-SE',{day:'numeric',month:'long',year:'numeric',timeZone:'Europe/Stockholm'}).format(new Date(d.datum_i_dokumentet))}`:''}</p>`;
+const documentDates=d=>`<p class="meta">Datum i Riksdagens öppna data (fältet datum): ${esc(docDate(d))}${d.datum_i_dokumentet?`<br>Datum i dokumentet: ${formatDate(d.datum_i_dokumentet,{day:'numeric',month:'long',year:'numeric'})}`:''}</p>`;
 const nationalUrl=r=>'/nationellt#'+encodeURIComponent(r.extern_id);
 function documentCard(d,terms=[],mini=false){
  return `<article id="${esc(d.extern_id)}" class="row record">

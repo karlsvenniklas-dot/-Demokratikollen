@@ -8,7 +8,14 @@ const noData = 'Ingen insamling ännu';
 const missing = 'Uppgift saknas i offentlig källa';
 const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 const link = (url, label) => `<a href="${esc(url)}">${esc(label)}</a>`;
-const date = value => value ? new Intl.DateTimeFormat('sv-SE',{dateStyle:'medium',timeZone:'Europe/Stockholm'}).format(new Date(value)) : missing;
+// Date gör om 2026 till 1 januari och 30 februari till 2 mars. Sådana värden visas som oklara.
+function formatDate(value,options) {
+ const day=String(value).slice(0,10);
+ const parsed=new Date(value),calendar=new Date(day);
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(day)||isNaN(parsed)||isNaN(calendar)||calendar.toISOString().slice(0,10)!==day)return 'Oklart datum';
+ return new Intl.DateTimeFormat('sv-SE',{...options,timeZone:'Europe/Stockholm'}).format(parsed);
+}
+const date = value => value ? formatDate(value,{dateStyle:'medium'}) : missing;
 const pageLink = (row,page=row.sida) => `${row.url_original}#page=${page}`;
 function pageLabel(row) {
  const printed=row.tryckt_sida

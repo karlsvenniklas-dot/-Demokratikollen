@@ -159,3 +159,24 @@ test('Sökning på paragraf, datum och omvänt datumintervall',async()=>{
  assert.equal(await hits('q=testrub'),1);
  assert.equal(await hits('q=%25%22*'),0);
 });
+test('Oklara tider och ofullständiga datum stoppar ingen sida och får inget påhittat dygn',async()=>{
+ const t=setup();
+ for(const value of ['okänd','2026','2026-02','2026-02-30','2026-01-02T99:00:00Z']){
+  t.db.prepare("UPDATE dokument SET hamtad_tid=? WHERE id='d'").run(value);
+  t.db.prepare("UPDATE kalla SET senast_kontrollerad=? WHERE id='laholm'").run(value);
+  t.db.prepare("UPDATE arendehandelse SET datum=? WHERE id='h1'").run(value);
+  for(const path of ['/','/arende/a','/kommun/laholm','/kommun/laholm/kallor','/sok','/granska/a']){
+   const body=await t.view(path);
+   if(path==='/arende/a')assert.match(body,/<dt>Datum<\/dt><dd>Oklart datum<\/dd>/,value);
+  }
+ }
+ t.db.prepare("UPDATE arendehandelse SET datum='2026-01-01T23:30:00Z' WHERE id='h1'").run();
+ assert.match(await t.view('/arende/a'),/<dt>Datum<\/dt><dd>2 jan\. 2026<\/dd>/);
+});
+test('Ogiltigt datum i ett riksdagsdokument stoppar inte sidan',async()=>{
+ const t=setup();
+ t.add('dokument',{id:'rd-T',kalla_id:'riksdagen',titel:'Test',doktyp:'Motion',url_original:'https://test.invalid/t',extern_id:'T',beteckning:'1',datum_i_dokumentet:'okänd'});
+ assert.match(await t.view('/nationellt'),/Datum i dokumentet: Oklart datum/);
+ t.db.prepare("UPDATE dokument SET datum_i_dokumentet='2026-01-02' WHERE id='rd-T'").run();
+ assert.match(await t.view('/nationellt'),/Datum i dokumentet: 2 januari 2026/);
+});
