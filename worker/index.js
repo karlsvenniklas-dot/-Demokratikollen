@@ -210,6 +210,7 @@ async function checkRiksdagen(db) {
 async function saveSourceCopy(request,env,url,id) {
  if (request.method!=='POST') return new Response(null,{status:405,headers:{Allow:'POST'}});
  if (request.headers.get('origin')!==url.origin) return new Response('Begäran måste komma från sajten.',{status:403});
+ try {id=decodeURIComponent(id);} catch {return new Response('Okänd källa.',{status:404});}
  const [doc]=await query(env.DB,`SELECT id,url_original FROM dokument
    WHERE id=? AND kalla_id IN ('laholm','laholm-ks') AND doktyp='PROTOKOLL'`,id);
  if (!doc || new URL(doc.url_original).origin!=='https://laholm.se') return new Response('Okänd källa.',{status:404});

@@ -230,3 +230,12 @@ test('Saknat möte eller saknad kallelselänk ger ingen trasig länk',async()=>{
  assert.doesNotMatch(meeting,/href=""/);
  assert.match(meeting,/Länk till möteshandlingar: uppgift saknas/);
 });
+test('Källkopia hittar dokument vars id behöver kodas i adressen',async()=>{
+ const t=setup();
+ t.add('dokument',{id:'prov å/1',kalla_id:'laholm',titel:'Test',doktyp:'PROTOKOLL',url_original:PDF_URL+'?2'});
+ const action=(await t.view('/kommun/laholm/kallor')).match(/action="(\/api\/kallkopia\/prov[^"]+)"/)[1];
+ await withFetch(()=>new Response('%PDF-syntetisk'),async()=>{
+  assert.equal((await t.request(action,post())).status,303);
+ });
+ assert.equal((await t.request('/api/kallkopia/%E0%A4%A',post())).status,404);
+});
