@@ -203,3 +203,20 @@ test('Granskning, granskningsblad och rättelse visar samma beslut som ärendesi
  assert.match(await t.view('/arende/a?blad=1'),/Tredje testbeslutet/);
  assert.match(await t.view('/rattelser?arende=a'),/§ 93/);
 });
+test('Saknat diarienummer skrivs inte ut som null',async()=>{
+ const t=setup();
+ t.db.prepare("UPDATE arende SET diarienummer=NULL WHERE id='a'").run();
+ t.add('organ',{id:'r',omrade_kod:'99',niva:'REGION',namn:'Testregionen',typ:'TEST'});
+ t.add('arende',{id:'ra',organ_id:'r',rubrik:'Regionärende'});
+ t.add('belagg',{id:'e',dokument_id:'d',sida:1,objekt_typ:'TEST',objekt_id:'ra'});
+ t.add('arendehandelse',{id:'rh',arende_id:'ra',dokument_id:'d',datum:'2026-01-02',sida:1,handelsetyp:'BESLUT'});
+ t.add('beslut',{id:'rb',handelse_id:'rh',text:'Test',justerat:1,villkor_ordagrant:'Testvillkor'});
+ t.add('arende_koppling',{id:'k',arende_id:'ra',till_omrade_kod:'9901',belagg_id:'e',beskrivning:'Test',till_arende_id:'a',kommunens_beslut:'Testbeslut'});
+ t.db.prepare("UPDATE arendehandelse SET paragraf=NULL WHERE id='h1'").run();
+ t.add('dokument',{id:'rd-T',kalla_id:'riksdagen',titel:'Test',doktyp:'Motion',url_original:'https://test.invalid/t',extern_id:'T'});
+ for(const path of ['/arende/a','/arende/ra','/granska','/granska/a','/granska/rd-T','/region/testregion','/mote/m','/sok','/arende/a?blad=1','/rattelser?arende=a']){
+  assert.doesNotMatch((await t.view(path)).replace(/\/mote\/null/g,''),/\bnull\b|undefined/,path);
+ }
+ assert.match(await t.view('/arende/a'),/<title>Testrubrik/);
+ assert.match(await t.view('/arende/ra'),/Testbeslut · diarienummer saknas, paragraf saknas/);
+});

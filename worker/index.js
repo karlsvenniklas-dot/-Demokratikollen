@@ -27,6 +27,7 @@ const evidenceLink = row => startLink(pageLink(row),pageLabel(row),'document');
 function originalText(row,title) {
  return row.ordalydelse ? `<h3>${esc(title)}</h3><blockquote>${esc(row.ordalydelse)}</blockquote><p class="meta">${esc(row.textmetod)} · ${evidenceLink(row)}</p>` : '';
 }
+const numbered = (number,title) => number ? number+' · '+title : title;
 const areaName = row => row.niva === 'REGION' && row.slug === 'halland' ? 'Region Halland' : row.namn;
 const areaPath = row => `/${row.niva === 'REGION' ? 'region' : 'kommun'}/${encodeURIComponent(row.slug)}`;
 const query = async (db, sql, ...values) => (await db.prepare(sql).bind(...values).all()).results;
@@ -111,7 +112,7 @@ async function areaPage(db, level, slug, tab) {
     if(!byContract.has(item.id))byContract.set(item.id,[]);
     byContract.get(item.id).push(item);
   }
-  const links=Array.from(byContract.values(),items=>`<article class="row"><p class="eyebrow">Samma avtal</p><h3>${link('/arende/'+items[0].id,items[0].diarienummer+' · '+items[0].rubrik)}</h3><div class="tools">${items.map(item=>link('/arende/'+item.target,item.namn+' '+item.kommun_dnr)).join('')}</div></article>`).join('');
+  const links=Array.from(byContract.values(),items=>`<article class="row"><p class="eyebrow">Samma avtal</p><h3>${link('/arende/'+items[0].id,numbered(items[0].diarienummer,items[0].rubrik))}</h3><div class="tools">${items.map(item=>link('/arende/'+item.target,item.namn+' '+(item.kommun_dnr??'(diarienummer saknas)'))).join('')}</div></article>`).join('');
   return {title:tab?current[1]+' · '+title:title,body:crumbs([[level==='REGION'?'/region':'/kommun',part]])+
     `<div class="section-title area-title"><h1>${esc(title)}</h1>${startLink('/sok?omrade='+area.scb_kod,'Sök i området','search')}</div>
     <nav class="tabs" aria-label="Områdets sidor">${nav.filter(([suffix])=>!['/politiker','/statistik','/valloften'].includes(suffix)||suffix===current[0]).map(([suffix,label])=>`<a href="${base+suffix}"${suffix===current[0]?' aria-current="page"':''}>${label}</a>`).join('')}</nav>`+
@@ -148,14 +149,14 @@ async function casePage(db,id) {
    ${municipalities.map(m=>{
      const c=connections.find(c=>c.scb_kod===m.scb_kod && c.kommunens_beslut);
      const proposal=connections.find(c=>c.scb_kod===m.scb_kod && c.till_arende_id && !c.kommunens_beslut);
-     const info=c?link('/arende/'+c.till_arende_id,c.kommunens_beslut+' · '+c.till_diarienummer+', '+c.kommun_paragraf)+' · '+date(c.kommun_datum)+' · OGRANSKAD':'Uppgift saknas i insamlade källor'+(proposal?' · '+link('/arende/'+proposal.till_arende_id,'Läs yttrandet'):'');
+     const info=c?link('/arende/'+c.till_arende_id,c.kommunens_beslut+' · '+(c.till_diarienummer??'diarienummer saknas')+', '+(c.kommun_paragraf??'paragraf saknas'))+' · '+date(c.kommun_datum)+' · OGRANSKAD':'Uppgift saknas i insamlade källor'+(proposal?' · '+link('/arende/'+proposal.till_arende_id,'Läs yttrandet'):'');
      return `<tr><th scope="row">${esc(m.namn)}</th><td>${info}</td></tr>`;
    }).join('')}</tbody></table></section>` : '';
  const reciprocal=backlinks.length ? `<section id="samma"><h2>Samma avtal</h2>
-   ${backlinks.map(c=>`<article class="row"><p>${esc(c.beskrivning)}</p>${link('/arende/'+c.id,c.diarienummer+' · '+c.rubrik)}<br>${evidenceLink(c)}</article>`).join('')}</section>` : '';
+   ${backlinks.map(c=>`<article class="row"><p>${esc(c.beskrivning)}</p>${link('/arende/'+c.id,numbered(c.diarienummer,c.rubrik))}<br>${evidenceLink(c)}</article>`).join('')}</section>` : '';
  const anchors=[['beslut','Beslut'],['beskrivning','Ur ärendebeskrivningen',!!row.ur_arendebeskrivningen],['justering','Justering',adjustments.length>0],['forslag','Förslag'],['tidslinje','Beslutstidslinje'],['villkor','Villkor och kommunernas beslut',!!condition],['samma','Samma avtal',!!reciprocal],['kopplingar','Kopplingar mellan nivåer',connections.length>0],['dokument','Dokument och belägg']];
  const parent=regional?'/region':'/kommun';
- return {title:row.diarienummer+' · '+row.rubrik,active:parent,body:
+ return {title:numbered(row.diarienummer,row.rubrik),active:parent,body:
    crumbs([[parent,regional?'Landstingskollen':'Kommunkollen'],[areaPath(row),areaName(row)],[areaPath(row)+'/arenden','Ärenden']])+
    `<div class="case-layout"><aside class="guide"><div class="side">
    <h2>Beslutsuppgifter</h2><dl>${[['Organ',row.organ],['Datum',date(row.datum)],['Paragraf',row.paragraf],['Diarienummer',row.diarienummer]].map(([label,val])=>`<div><dt>${label}</dt><dd>${esc(val||missing)}</dd></div>`).join('')}</dl>

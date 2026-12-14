@@ -164,7 +164,7 @@ async function auditPage(db,id){
  <strong>${esc(r.rubrik||r.titel)}</strong><small>${esc(r.organ||r.doktyp)} · ${esc(r.granskningsstatus)}</small><span class="local-state">Ej bedömd</span></a>`).join('')}</section>`};
  const r=all.find(x=>x.id===id);
  if(!r)return null;
- const title=r.rubrik||r.titel,number=r.diarienummer||r.beteckning;
+ const title=r.rubrik||r.titel,number=r.diarienummer||r.beteckning||'nummer saknas';
  const source=(url,text)=>`<a class="with-icon" target="_blank" rel="noopener noreferrer" href="${esc(url)}">${icon('document')}${esc(text)} · Ny flik</a>`;
  const block=(label,content,url,page)=>`<article class="row"><h3>${esc(label)}</h3>${content}${source(url,page)}</article>`;
  function record(x,proposal=false){
