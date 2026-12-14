@@ -220,3 +220,13 @@ test('Saknat diarienummer skrivs inte ut som null',async()=>{
  assert.match(await t.view('/arende/a'),/<title>Testrubrik/);
  assert.match(await t.view('/arende/ra'),/Testbeslut · diarienummer saknas, paragraf saknas/);
 });
+test('Saknat möte eller saknad kallelselänk ger ingen trasig länk',async()=>{
+ const t=setup();
+ t.db.exec("UPDATE dokument SET mote_id=NULL; UPDATE mote SET kallelse_url=NULL");
+ const body=await t.view('/arende/a');
+ assert.doesNotMatch(body,/\/mote\/null/);
+ assert.match(body,/Möte: uppgift saknas/);
+ const meeting=await t.view('/mote/m');
+ assert.doesNotMatch(meeting,/href=""/);
+ assert.match(meeting,/Länk till möteshandlingar: uppgift saknas/);
+});

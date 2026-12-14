@@ -176,7 +176,7 @@ async function casePage(db,id) {
    ${condition}${reciprocal}
    ${connections.length?`<section id="kopplingar"><h2>Kopplingar mellan nivåer</h2>${connections.map(c=>`<article class="row"><strong>Belagd i dokument</strong><p>${esc(c.beskrivning)}</p>${c.till_arende_id?'Samma avtal · '+link('/arende/'+c.till_arende_id,areaName(c)+' · '+(c.till_diarienummer??'Ärende')):link(areaPath(c),areaName(c))} · ${evidenceLink(c)}</article>`).join('')}</section>`:''}
 
-   <section id="dokument"><h2>Dokument och belägg</h2><article class="row">${link(pageLink(row),row.dokument+' · '+pageLabel(row))}<p class="meta">Senast hämtad: ${row.hamtad_tid?date(row.hamtad_tid):'Uppgift saknas'}</p><p>${link('/mote/'+row.mote_id,'Visa mötet')}</p></article>
+   <section id="dokument"><h2>Dokument och belägg</h2><article class="row">${link(pageLink(row),row.dokument+' · '+pageLabel(row))}<p class="meta">Senast hämtad: ${row.hamtad_tid?date(row.hamtad_tid):'Uppgift saknas'}</p><p>${row.mote_id?link('/mote/'+row.mote_id,'Visa mötet'):'Möte: uppgift saknas'}</p></article>
    ${sourcedProposals.map(p=>`<article class="row">${link(pageLink(p),p.titel+' · '+pageLabel(p))}<p class="meta">Senast hämtad: ${p.hamtad_tid?date(p.hamtad_tid):'Uppgift saknas'}</p>${p.mote_id?`<p>${link('/mote/'+p.mote_id,'Visa mötet')}</p>`:''}</article>`).join('')}</section></div></div>`};
 }
 
@@ -320,7 +320,7 @@ async function route(request,env) {
      const area=records[0]||(proposed[0]&&(await query(db,'SELECT * FROM omrade WHERE scb_kod=?',proposed[0].omrade_kod))[0]);
      view={title:meeting.organ+' · '+date(meeting.datum),active:meeting.niva==='REGION'?'/region':'/kommun',
      body:(area?crumbs([[areaPath(area),areaName(area)],[areaPath(area)+'/moten','Möten']]):'')+heading('Möte',meeting.organ,date(meeting.datum))+
-     `<p>${link(meeting.kallelse_url,meeting.id.startsWith('kungsbacka-')?'Kungsbackas protokollarkiv':meeting.id.startsWith('varberg-')?'Varbergs protokollarkiv':meeting.id.startsWith('falkenberg-')?'Falkenbergs protokollarkiv':meeting.id.startsWith('halmstad-')?'Halmstads protokollarkiv':meeting.id.startsWith('laholm-')?'Laholms protokollarkiv':meeting.niva==='REGION'?'Mötessida och handlingar hos Region Halland':'Mötessida och kallelse hos Hylte kommun')}</p><section><h2>Ärenden i piloturvalet</h2>${[...records,...proposed.map(withProposalSource)].map(r=>caseCard(r)).join('')||box('Inga poster ännu')}</section>`};
+     `<p>${!meeting.kallelse_url?'Länk till möteshandlingar: uppgift saknas':link(meeting.kallelse_url,meeting.id.startsWith('kungsbacka-')?'Kungsbackas protokollarkiv':meeting.id.startsWith('varberg-')?'Varbergs protokollarkiv':meeting.id.startsWith('falkenberg-')?'Falkenbergs protokollarkiv':meeting.id.startsWith('halmstad-')?'Halmstads protokollarkiv':meeting.id.startsWith('laholm-')?'Laholms protokollarkiv':meeting.niva==='REGION'?'Mötessida och handlingar hos Region Halland':'Mötessida och kallelse hos Hylte kommun')}</p><section><h2>Ärenden i piloturvalet</h2>${[...records,...proposed.map(withProposalSource)].map(r=>caseCard(r)).join('')||box('Inga poster ännu')}</section>`};
    }
  }
  if(view) return shell(view.title,view.body,path,200,view.active);
