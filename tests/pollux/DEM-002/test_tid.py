@@ -41,8 +41,8 @@ class Grund(unittest.TestCase):
         self.assertEqual(len(rader), 1, 'Vyn ska ge exakt en rad per dokument')
         return rader[0]
 
-    def anteckna(self, id, sha256=HASH_A, belagg=None, dokument='A', text='test', verb='INSERT'):
-        self.q(verb + ' INTO dem_granskningsbelagg(id,dokument_id,belagg_id,dokument_sha256,referens,anteckning) VALUES(?,?,?,?,?,?)',
+    def anteckna(self, id, sha256=HASH_A, belagg=None, dokument='A', text='test'):
+        self.q('INSERT INTO dem_granskningsbelagg(id,dokument_id,belagg_id,dokument_sha256,referens,anteckning) VALUES(?,?,?,?,?,?)',
                (id, dokument, belagg, sha256, 'test', text))
 
 

@@ -215,7 +215,7 @@ test('Saknat diarienummer skrivs inte ut som null',async()=>{
  t.db.prepare("UPDATE arendehandelse SET paragraf=NULL WHERE id='h1'").run();
  t.add('dokument',{id:'rd-T',kalla_id:'riksdagen',titel:'Test',doktyp:'Motion',url_original:'https://test.invalid/t',extern_id:'T'});
  for(const path of ['/arende/a','/arende/ra','/granska','/granska/a','/granska/rd-T','/region/testregion','/mote/m','/sok','/arende/a?blad=1','/rattelser?arende=a']){
-  assert.doesNotMatch((await t.view(path)).replace(/\/mote\/null/g,''),/\bnull\b|undefined/,path);
+  assert.doesNotMatch(await t.view(path),/\bnull\b|undefined/,path);
  }
  assert.match(await t.view('/arende/a'),/<title>Testrubrik/);
  assert.match(await t.view('/arende/ra'),/Testbeslut · diarienummer saknas, paragraf saknas/);
