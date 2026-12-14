@@ -133,6 +133,10 @@ class OgiltigTid(Grund):
     def test_olasbar_tid_ger_oklar_tid(self):
         self.prova(self.OGILTIGA)
 
+    def test_varden_som_sqlite_tolkar_men_som_inte_ar_tidpunkter(self):
+        # julianday() läser dessa som nu, år 2000, ett julianskt dagnummer eller den 2 mars.
+        self.prova(['now', '12:00', '2026', '2461000.5', '2026-02-30T10:00:00Z'])
+
     def test_ogiltig_tid_pa_annan_adress_paverkar_inte(self):
         self.kopia('okänd', HASH_A, 'https://test.invalid/annan')
         self.assertEqual(self.rad()['versionsjamforelse'], 'INGEN_KOPIA')

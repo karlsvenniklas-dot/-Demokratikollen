@@ -28,6 +28,8 @@ BEGIN SELECT RAISE(ABORT,'Skriv en ny anteckning'); END;
 CREATE TRIGGER dem_gb_delete BEFORE DELETE ON dem_granskningsbelagg
 BEGIN SELECT RAISE(ABORT,'Granskningshistorik ska bevaras'); END;
 
+-- julianday() godtar även 'now', klockslag, rena tal och 30 februari.
+-- Kravet på ett verkligt kalenderdatum först gör sådana värden till OKLAR_TID.
 CREATE VIEW dem_dokument AS
 SELECT d.id AS dokument_id,d.kalla_id,k.namn AS kalla,d.url_original,
  d.organ_id,o.namn AS organ,d.titel,d.doktyp,d.beteckning,
@@ -35,7 +37,8 @@ SELECT d.id AS dokument_id,d.kalla_id,k.namn AS kalla,d.url_original,
  d.hamtad_tid AS dokument_hamtat,k.senast_kontrollerad AS kalla_kontrollerad,
  p.hamtad_tid AS kallkopia_hamtad,p.sha256 AS kallkopia_sha256,
  CASE WHEN EXISTS (SELECT 1 FROM protokollhamtning u WHERE u.url=d.url_original
- AND julianday(u.hamtad_tid) IS NULL) THEN 'OKLAR_TID'
+ AND (julianday(u.hamtad_tid) IS NULL
+ OR strftime('%Y-%m-%d',substr(u.hamtad_tid,1,10)) IS NOT substr(u.hamtad_tid,1,10))) THEN 'OKLAR_TID'
  WHEN p.url IS NULL THEN 'INGEN_KOPIA'
  WHEN d.sha256 IS NULL OR length(d.sha256)<>64 OR lower(d.sha256) GLOB '*[^0-9a-f]*'
  OR length(p.sha256)<>64 OR lower(p.sha256) GLOB '*[^0-9a-f]*' THEN 'ENDAST_ADRESS'
@@ -47,6 +50,7 @@ SELECT d.id AS dokument_id,d.kalla_id,k.namn AS kalla,d.url_original,
 FROM dokument d LEFT JOIN kalla k ON k.id=d.kalla_id LEFT JOIN organ o ON o.id=d.organ_id
 LEFT JOIN protokollhamtning p ON p.url=d.url_original AND p.hamtad_tid=(
  SELECT h.hamtad_tid FROM protokollhamtning h WHERE h.url=d.url_original AND julianday(h.hamtad_tid) IS NOT NULL
+ AND strftime('%Y-%m-%d',substr(h.hamtad_tid,1,10)) IS substr(h.hamtad_tid,1,10)
  ORDER BY julianday(h.hamtad_tid) DESC,h.hamtad_tid DESC LIMIT 1
 );
 CREATE VIEW dem_dokumentbelagg AS
