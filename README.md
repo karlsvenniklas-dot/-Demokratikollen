@@ -11,10 +11,12 @@ bash scripts/build.sh
 node --check dist/server/index.js
 node scripts/check.mjs
 node scripts/client-check.mjs
+node scripts/worker-check.mjs
 python3 tests/pollux/DEM-002/test.py
+python3 tests/pollux/DEM-002/test_tid.py
 ```
 
-Ändra källfiler i worker/. Bygget skapar dist/ lokalt. Testet i scripts/check.mjs bygger upp en databas i minnet med SCB:s geografiska register och provar sidvisning utan insamlade ärenden. Kör inga externa importer. Skicka aldrig privata underlag, driftuppgifter eller databasfiler till detta arkiv, dess ärenden eller ändringsförslag.
+Ändra källfiler i worker/. Bygget skapar dist/ lokalt. Testet i scripts/check.mjs bygger upp en databas i minnet med SCB:s geografiska register och provar sidvisning utan insamlade ärenden. Testet i scripts/worker-check.mjs använder syntetiska poster och ersatt nätverk. Kör inga externa importer. Skicka aldrig privata underlag, driftuppgifter eller databasfiler till detta arkiv, dess ärenden eller ändringsförslag.
 
 ## Avgränsning
 

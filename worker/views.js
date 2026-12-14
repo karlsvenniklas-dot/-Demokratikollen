@@ -24,7 +24,7 @@ function searchForm(){
 const watch=(id,name,mini=false,kind='case')=>`<button class="secondary watch${mini?' compact':''}" type="button" aria-pressed="false" data-watch="${esc(id)}" data-kind="${kind}" aria-label="Bevaka ${esc(name)}" data-label="${esc(name)}">${icon('save')}<span${mini?' class="sr"':''}>Bevaka</span></button>`;
 const levelTag=r=>`<span class="tag">${icon(levelIcons[r.niva],17)}${levels[r.niva]}</span>`;
 const docDate=d=>d.datum_api||d.datum||'uppgift saknas';
-const documentDates=d=>`<p class="meta">Datum i Riksdagens öppna data (fältet datum): ${esc(docDate(d))}${d.datum_i_dokumentet?`<br>Datum i dokumentet: ${new Intl.DateTimeFormat('sv-SE',{day:'numeric',month:'long',year:'numeric',timeZone:'Europe/Stockholm'}).format(new Date(d.datum_i_dokumentet))}`:''}</p>`;
+const documentDates=d=>`<p class="meta">Datum i Riksdagens öppna data (fältet datum): ${esc(docDate(d))}${d.datum_i_dokumentet?`<br>Datum i dokumentet: ${formatDate(d.datum_i_dokumentet,{day:'numeric',month:'long',year:'numeric'})}`:''}</p>`;
 const nationalUrl=r=>'/nationellt#'+encodeURIComponent(r.extern_id);
 function documentCard(d,terms=[],mini=false){
  return `<article id="${esc(d.extern_id)}" class="row record">
@@ -53,7 +53,8 @@ async function homePage(db,params) {
    query(db,"SELECT * FROM omrade WHERE aktiv=1 AND niva='KOMMUN' ORDER BY namn"),
    selected==='STAT'?[]:query(db,caseSelect+(selected?' WHERE o.niva=?':'')+' ORDER BY h.datum DESC,a.id LIMIT 5',...(selected?[selected]:[])),
    selected&&selected!=='STAT'?[]:query(db,nationalSelect+' ORDER BY d.datum DESC,d.id LIMIT 5'),
-   query(db,`SELECT k.niva,max(d.hamtad_tid) AS stamp FROM dokument d JOIN kalla k ON k.id=d.kalla_id GROUP BY k.niva`),
+   // SQLite hämtar hamtad_tid från samma rad som max(julianday(...)).
+   query(db,`SELECT k.niva,d.hamtad_tid AS stamp,max(julianday(d.hamtad_tid)) AS tid FROM dokument d JOIN kalla k ON k.id=d.kalla_id WHERE d.hamtad_tid IS NOT NULL GROUP BY k.niva`),
    query(db,caseSelect+" WHERE o.niva='KOMMUN' ORDER BY h.datum DESC,a.id")
  ]);
  const rows=[...cases,...docs].sort(newest).slice(0,5);
@@ -103,7 +104,7 @@ async function watchPage(db){
  <template id="events">${events.map(r=>`<div data-entry="${esc(r.id)}">${caseCard(r)}</div>`).join('')}</template>`;
 }
 async function correctionPage(db,params){
- const [row]=await query(db,caseSelect+' WHERE a.id=? ORDER BY h.datum DESC LIMIT 1',params.get('arende')||'');
+ const [row]=await query(db,caseSelect+' WHERE a.id=? ORDER BY h.datum DESC,h.id DESC LIMIT 1',params.get('arende')||'');
  const reference=row?[row.rubrik,row.diarienummer,row.organ,row.datum,row.paragraf,pageLabel(row),pageLink(row)].join('\n'):'';
  return heading('Källkontroll','Rättelser','Skriv en rättelsenotering och ladda ner den för egen granskning.')+
  `<section class="row"><h2>Rättelsenotering</h2>
@@ -116,7 +117,7 @@ async function correctionPage(db,params){
 
 // Generate a blank review sheet on demand without recording a review.
 async function reviewSheet(db,id,origin){
- const [r]=await query(db,caseSelect+' WHERE a.id=? ORDER BY h.datum DESC LIMIT 1',id);
+ const [r]=await query(db,caseSelect+' WHERE a.id=? ORDER BY h.datum DESC,h.id DESC LIMIT 1',id);
  if(!r)return new Response('Ärendet saknas.',{status:404});
  const proposals=await query(db,proposalSelect+' WHERE a.id=? ORDER BY d.datum,f.id',id);
  const notes=await query(db,'SELECT j.*,d.url_original FROM protokolljustering j JOIN dokument d ON d.id=j.dokument_id WHERE d.mote_id=? ORDER BY j.pdf_sida',r.mote_id);
@@ -147,8 +148,10 @@ const auditPath=id=>'/granska/'+encodeURIComponent(id);
 const auditLink=id=>startLink(auditPath(id),'Granska','review');
 const outcomes=['Stämmer','Behöver rättas','Kan inte avgöras'];
 async function auditPage(db,id){
- const [rows,docs]=await Promise.all([query(db,caseSelect+' ORDER BY h.datum DESC,a.id'),query(db,nationalSelect+' ORDER BY d.datum DESC,d.id')]);
- const all=[...new Map([...rows,...docs].map(r=>[r.id,r])).values()];
+ const [rows,docs]=await Promise.all([query(db,caseSelect+' ORDER BY h.datum DESC,a.id,h.id DESC'),query(db,nationalSelect+' ORDER BY d.datum DESC,d.id')]);
+ // En post per ärende: den senaste händelsen, samma som ärendesidan visar.
+ const seen=new Set();
+ const all=[...rows,...docs].filter(r=>!seen.has(r.id)&&seen.add(r.id));
  const intro='<p class="meta">Dina bedömningar sparas bara i den här webbläsaren. De ändrar varken källtext eller granskningsstatus. Exportera journalen innan du rensar webbläsarens data.</p><noscript>JavaScript krävs för att spara lokala bedömningar.</noscript>';
  const exportBtn='<button type="button" class="secondary" data-journal>Exportera journal</button>';
  if(!id)return {title:'Granskningscentral',body:heading('Egen granskning','Granskningscentral','Jämför uppgifterna med originalen och dokumentera din bedömning.')+intro+
@@ -161,7 +164,7 @@ async function auditPage(db,id){
  <strong>${esc(r.rubrik||r.titel)}</strong><small>${esc(r.organ||r.doktyp)} · ${esc(r.granskningsstatus)}</small><span class="local-state">Ej bedömd</span></a>`).join('')}</section>`};
  const r=all.find(x=>x.id===id);
  if(!r)return null;
- const title=r.rubrik||r.titel,number=r.diarienummer||r.beteckning;
+ const title=r.rubrik||r.titel,number=r.diarienummer||r.beteckning||'nummer saknas';
  const source=(url,text)=>`<a class="with-icon" target="_blank" rel="noopener noreferrer" href="${esc(url)}">${icon('document')}${esc(text)} · Ny flik</a>`;
  const block=(label,content,url,page)=>`<article class="row"><h3>${esc(label)}</h3>${content}${source(url,page)}</article>`;
  function record(x,proposal=false){
