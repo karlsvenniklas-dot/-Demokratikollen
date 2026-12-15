@@ -121,12 +121,12 @@ function renderWatches(){
   count.textContent=String(entries.length);
  }
  for(const b of document.querySelectorAll('[data-watch]')){
+  if(!b.dataset.label)continue;
   const saved=entries.some(e=>e.id===b.dataset.watch);
-  const title=saved?'Sluta bevaka':'Bevaka';
-  b.title=title;
-  b.setAttribute('aria-label',title+' '+(b.dataset.label||''));
+  // Namnet är alltid "Bevaka X". Läget visas med aria-pressed och fylld ikon.
+  b.title=saved?'Bevakas. Välj igen för att sluta bevaka':'Bevaka';
+  b.setAttribute('aria-label','Bevaka '+b.dataset.label);
   b.setAttribute('aria-pressed',String(saved));
-  if(b.querySelector('span'))b.querySelector('span').textContent=title;
  }
 }
 document.addEventListener('click',event=>{
