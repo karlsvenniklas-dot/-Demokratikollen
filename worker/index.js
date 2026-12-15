@@ -50,7 +50,9 @@ const sourceList = sources => sources.length ? sources.map(s=>{
  Undersidor kartlagda: ${esc(sections)}<br>Ärenden inlagda: ${s.antal_arenden??0} (beslutskälla)${s.antal_forslag?`<br>Används som belägg i: ${s.antal_forslag} ärenden (förslag till beslut)`:''}${s.id==='laholm'||s.id==='laholm-ks'?'<br>Nämnder, förtroendevalda och budget: inte kartlagda.':''}${s.antal_nationella?` · Nationella dokument inlagda: ${s.antal_nationella}`:''}</p>
  <p class="meta">Senast kontrollerad: ${s.senast_kontrollerad?date(s.senast_kontrollerad):'Uppgift saknas'} · Senast lyckade hämtning: ${s.senast_lyckad?date(s.senast_lyckad):'Uppgift saknas'}</p></article>`;
 }).join('') : box(noData,'Källor för området saknas i registret.');
-const areaList=(rows,id,title)=>`<section data-area-group><h2>${title}</h2><ul class="areas" id="${id}">${rows.map(r=>`<li data-name="${esc(areaName(r)+' '+r.scb_kod)}">${startLink(areaPath(r),areaName(r),'pin')}</li>`).join('')}</ul></section>`;
+// Listan #ovriga döljer kartnålen i style.css, så den skrivs inte ut där (290 ikoner, cirka 90 kB).
+const areaLink=(r,pin)=>pin?startLink(areaPath(r),areaName(r),'pin'):`<a class="with-icon" href="${esc(areaPath(r))}">${esc(areaName(r))}</a>`;
+const areaList=(rows,id,title)=>`<section data-area-group><h2>${title}</h2><ul class="areas" id="${id}">${rows.map(r=>`<li data-name="${esc(areaName(r)+' '+r.scb_kod)}">${areaLink(r,id!=='ovriga')}</li>`).join('')}</ul></section>`;
 async function listPage(db,level){
  const rows=await query(db,'SELECT * FROM omrade WHERE niva=?',level);
  rows.sort((a,b)=>areaName(a).localeCompare(areaName(b),'sv'));
