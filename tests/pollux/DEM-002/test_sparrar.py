@@ -47,7 +47,7 @@ def test():
  assert count()==4
  # Text med innehåll godtas oförändrad, även med blanktecken runt.
  add(referens='\t§ 91\n',anteckning=' Kontrollera\tsidan.\r\n')
- assert q("select referens,anteckning from dem_granskningsbelagg order by rowid desc limit 1").fetchone()[:]==('\t§ 91\n',' Kontrollera\tsidan.\r\n')
+ assert q("select referens,anteckning from dem_granskningsbelagg where referens=?",("\t§ 91\n",)).fetchone()[:]==('\t§ 91\n',' Kontrollera\tsidan.\r\n')
  assert count()==5
  print('OK spärrar: UTC-tidpunkt, blanktecken i referens och anteckning')
 
