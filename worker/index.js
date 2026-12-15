@@ -149,15 +149,15 @@ async function casePage(db,id) {
  const parent=regional?'/region':'/kommun';
  return {title:row.diarienummer+' · '+row.rubrik,active:parent,body:
    crumbs([[parent,regional?'Landstingskollen':'Kommunkollen'],[areaPath(row),areaName(row)],[areaPath(row)+'/arenden','Ärenden']])+
-   `<div class="case-layout"><aside class="guide"><div class="side">
+   `<div class="case-layout"><div class="case-heading"><p class="eyebrow">${esc(areaName(row))} · ${esc(row.diarienummer||missing)}</p>
+   <h1>${esc(row.rubrik)}</h1>${statusLabel(row)}${statusNotes}
+   ${row.protokollrubrik?`<p><strong>Protokollets rubrik:</strong> ${esc(row.protokollrubrik)}</p>`:''}
+   <div class="tools">${auditLink(id)}${watch(id,row.rubrik)}<button class="secondary" type="button" data-copy>${icon('link')}Kopiera länk</button><button type="button" class="secondary" data-print>${icon('print')}Skriv ut</button><form action="/arende/${esc(id)}" method="get"><button class="secondary" name="blad" value="1">${icon('document')}Hämta granskningsblad</button></form>${link('/rattelser?arende='+encodeURIComponent(id),'Notera fel')}</div><label data-address hidden>Markera och kopiera ärendelänken<input readonly></label></div>
+   <aside class="guide"><div class="side">
    <h2>Beslutsuppgifter</h2><dl>${[['Organ',row.organ],['Datum',date(row.datum)],['Paragraf',row.paragraf],['Diarienummer',row.diarienummer]].map(([label,val])=>`<div><dt>${label}</dt><dd>${esc(val||missing)}</dd></div>`).join('')}</dl>
    ${evidenceLink(row)}
    <nav aria-label="I ärendet">${anchors.filter(([,label,show=true])=>show).map(([id,label])=>link('#'+id,label)).join('')}</nav>
    </div></aside>
-   <div class="case-heading"><p class="eyebrow">${esc(areaName(row))} · ${esc(row.diarienummer||missing)}</p>
-   <h1>${esc(row.rubrik)}</h1>${statusLabel(row)}${statusNotes}
-   ${row.protokollrubrik?`<p><strong>Protokollets rubrik:</strong> ${esc(row.protokollrubrik)}</p>`:''}
-   <div class="tools">${auditLink(id)}${watch(id,row.rubrik)}<button class="secondary" type="button" data-copy>${icon('link')}Kopiera länk</button><button type="button" class="secondary" data-print>${icon('print')}Skriv ut</button><form action="/arende/${esc(id)}" method="get"><button class="secondary" name="blad" value="1">${icon('document')}Hämta granskningsblad</button></form>${link('/rattelser?arende='+encodeURIComponent(id),'Notera fel')}</div><label data-address hidden>Markera och kopiera ärendelänken<input readonly></label></div>
    <div class="case-body">
    <section id="beslut"><h2>Beslut</h2>${row.beslutstext?`<article class="row">${originalText(row,'Beslut enligt protokollet')}<strong>Omskrivning av beslutet</strong><p>${esc(row.beslutstext)}</p><p class="meta">${esc(row.organ)} · ${date(row.datum)} · ${esc(row.paragraf||missing)}</p>${evidenceLink(row)}</article>`:box(missing)}</section>
    ${row.ur_arendebeskrivningen?`<section id="beskrivning"><h2>Ur ärendebeskrivningen</h2><strong>Omskrivning</strong><p>${esc(row.ur_arendebeskrivningen)}</p>${evidenceLink(row)}</section>`:''}
