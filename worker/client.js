@@ -77,6 +77,8 @@ function watchView(entries){
     card.append(element('p',entry.label),element('p','Uppgift saknas i det aktuella urvalet.'),remove);
    }
    if(byGroup){
+    // Korten ligger under en grupprubrik (h3) och får därför h4.
+    for(const old of card.querySelectorAll('h3')){const h=element('h4','',old.className);h.append(...old.childNodes);old.replaceWith(h)}
     const form=element('form','','tools');
     const input=element('input');
     input.type='text';
@@ -120,13 +122,15 @@ function renderWatches(){
   count.hidden=!entries.length;
   count.textContent=String(entries.length);
  }
+ for(const label of document.querySelectorAll('[data-total-label]'))label.textContent=entries.length?' ('+entries.length+(entries.length===1?' bevakad)':' bevakade)'):'';
  for(const b of document.querySelectorAll('[data-watch]')){
+  if(!b.dataset.label)continue;
+  b.hidden=false;
   const saved=entries.some(e=>e.id===b.dataset.watch);
-  const title=saved?'Sluta bevaka':'Bevaka';
-  b.title=title;
-  b.setAttribute('aria-label',title+' '+(b.dataset.label||''));
+  // Namnet är alltid "Bevaka X". Läget visas med aria-pressed och fylld ikon.
+  b.title=saved?'Bevakas. Välj igen för att sluta bevaka':'Bevaka';
+  b.setAttribute('aria-label','Bevaka '+b.dataset.label);
   b.setAttribute('aria-pressed',String(saved));
-  if(b.querySelector('span'))b.querySelector('span').textContent=title;
  }
 }
 document.addEventListener('click',event=>{
@@ -163,6 +167,8 @@ get('#watch-import')?.addEventListener('change',async event=>{
 window.addEventListener('storage',renderWatches);
 window.addEventListener('pageshow',renderWatches);
 window.addEventListener('hashchange',()=>{if(get('#bevakningar'))renderWatches()});
+// Knappar som bara fungerar med JavaScript skrivs ut dolda.
+document.querySelectorAll('[data-js]').forEach(el=>el.hidden=false);
 renderWatches();
 const areas=get('[data-areas]');
 if(areas){
