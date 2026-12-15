@@ -24,26 +24,6 @@ const areaName = row => row.niva === 'REGION' && row.slug === 'halland' ? 'Regio
 const areaPath = row => `/${row.niva === 'REGION' ? 'region' : 'kommun'}/${encodeURIComponent(row.slug)}`;
 const query = async (db, sql, ...values) => (await db.prepare(sql).bind(...values).all()).results;
 
-// Statiska filer. Versionsnumret i adressen är en kontrollsumma av innehållet (FNV-1a, 32 bitar)
-// som räknas ut när modulen laddas, så att det ändras med innehållet och filen kan sparas länge.
-const checksum = text => { let h=0x811c9dc5; for (let i=0;i<text.length;i++) { h^=text.charCodeAt(i); h=Math.imul(h,0x01000193); } return (h>>>0).toString(36); };
-const assets = {
-  '/stil.css': {type:'text/css; charset=utf-8', body:STYLE},
-  '/sida.js': {type:'application/javascript; charset=utf-8', body:CLIENT},
-  '/stadssiluett.svg': {type:'image/svg+xml; charset=utf-8', body:skyline()},
-};
-for (const asset of Object.values(assets)) asset.version = checksum(asset.body);
-const assetUrl = path => path+'?v='+assets[path].version;
-function staticFile(path,url) {
-  // Projektet har ingen ikonfil. Ett tomt svar i stället för en 404-sida i HTML.
-  if (path==='/favicon.ico') return new Response(null,{status:204,headers:{'cache-control':'public, max-age=86400'}});
-  const asset = assets[path];
-  if (!asset) return null;
-  // Lång cache bara när adressen har aktuellt versionsnummer.
-  const cache = url.searchParams.get('v')===asset.version ? 'public, max-age=31536000, immutable' : 'private, max-age=300';
-  return new Response(asset.body,{headers:{'content-type':asset.type,'cache-control':cache,'x-content-type-options':'nosniff'}});
-}
-
 const caseSelect = `SELECT a.id,a.rubrik,a.protokollrubrik,a.diarienummer,o.namn AS organ,o.niva,o.omrade_kod,
   h.id AS handelse_id,h.datum,h.paragraf,h.sida,h.granskningsstatus,d.url_original,d.titel AS dokument,d.doktyp,d.mote_id,d.hamtad_tid,g.namn,g.slug,
   CASE WHEN b.justerat=1 THEN 'Justerat beslut' WHEN b.justerat=0 THEN 'Preliminärt beslut' ELSE 'Under beredning' END AS process,
@@ -191,6 +171,26 @@ async function casePage(db,id) {
 
    <section id="dokument"><h2>Dokument och belägg</h2><article class="row">${link(pageLink(row),row.dokument+' · '+pageLabel(row))}<p class="meta">Senast hämtad: ${row.hamtad_tid?date(row.hamtad_tid):'Uppgift saknas'}</p><p>${link('/mote/'+row.mote_id,'Visa mötet')}</p></article>
    ${sourcedProposals.map(p=>`<article class="row">${link(pageLink(p),p.titel+' · '+pageLabel(p))}<p class="meta">Senast hämtad: ${p.hamtad_tid?date(p.hamtad_tid):'Uppgift saknas'}</p>${p.mote_id?`<p>${link('/mote/'+p.mote_id,'Visa mötet')}</p>`:''}</article>`).join('')}</section></div></div>`};
+}
+
+// Statiska filer. Versionsnumret i adressen är en kontrollsumma av innehållet (FNV-1a, 32 bitar)
+// som räknas ut när modulen laddas, så att det ändras med innehållet och filen kan sparas länge.
+const checksum = text => { let h=0x811c9dc5; for (let i=0;i<text.length;i++) { h^=text.charCodeAt(i); h=Math.imul(h,0x01000193); } return (h>>>0).toString(36); };
+const assets = {
+  '/stil.css': {type:'text/css; charset=utf-8', body:STYLE},
+  '/sida.js': {type:'application/javascript; charset=utf-8', body:CLIENT},
+  '/stadssiluett.svg': {type:'image/svg+xml; charset=utf-8', body:skyline()},
+};
+for (const asset of Object.values(assets)) asset.version = checksum(asset.body);
+const assetUrl = path => path+'?v='+assets[path].version;
+function staticFile(path,url) {
+  // Projektet har ingen ikonfil. Ett tomt svar i stället för en 404-sida i HTML.
+  if (path==='/favicon.ico') return new Response(null,{status:204,headers:{'cache-control':'public, max-age=86400'}});
+  const asset = assets[path];
+  if (!asset) return null;
+  // Lång cache bara när adressen har aktuellt versionsnummer.
+  const cache = url.searchParams.get('v')===asset.version ? 'public, max-age=31536000, immutable' : 'private, max-age=300';
+  return new Response(asset.body,{headers:{'content-type':asset.type,'cache-control':cache,'x-content-type-options':'nosniff'}});
 }
 
 const SCB_URL = 'https://www.scb.se/hitta-statistik/regional-statistik-och-kartor/regionala-indelningar/lan-och-kommuner/lan-och-kommuner-i-kodnummerordning/';
