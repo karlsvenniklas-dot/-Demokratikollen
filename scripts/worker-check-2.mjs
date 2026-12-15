@@ -91,3 +91,40 @@ assert.equal(count(kaj,'href="/arende/prov-a"'),1,'beslutet hittas via andra bel
 assert.equal(count(kaj,'href="/arende/prov-a#forslag"'),1,'förslaget hittas via andra belägget');
 assert.equal(count(kaj,'href="/arende/prov-b"'),0);
 console.log('OK två belägg på samma sida: inga dubbla träffar i',pages.length,'vyer, sökord i andra belägget hittas');
+
+// 3. Bygget läser och skriver UTF-8 oberoende av systemets teckenkodning,
+// och ett avbrutet bygge lämnar föregående dist/server/index.js orörd.
+// Körs i en tillfällig kopia av worker/, scripts/ och data/ utanför arkivet.
+{
+ const {mkdtempSync,cpSync,rmSync,readFileSync:read,readdirSync:list}=await import('node:fs');
+ const {spawnSync}=await import('node:child_process');
+ const {tmpdir}=await import('node:os');
+ const {join}=await import('node:path');
+ const dir=mkdtempSync(join(tmpdir(),'demokratikollen-bygge-'));
+ try {
+  for(const folder of ['worker','scripts','data'])cpSync(folder,join(dir,folder),{recursive:true});
+  const build=extra=>{
+   const env={...process.env,...extra};
+   for(const [k,v] of Object.entries(extra))if(v===undefined)delete env[k];
+   return spawnSync('bash',['scripts/build.sh'],{cwd:dir,env,encoding:'utf8'});
+  };
+  const output=join(dir,'dist','server','index.js');
+  const reference=build({PYTHONUTF8:'1'});
+  assert.equal(reference.status,0,reference.stderr);
+  const built=read(output);
+  // Utan UTF-8-läge i Python och med C-lokal (cp1252 på Windows, ASCII annars).
+  const legacy=build({PYTHONUTF8:'0',PYTHONIOENCODING:undefined,LC_ALL:'C',LANG:'C'});
+  assert.equal(legacy.status,0,'bygget utan PYTHONUTF8 misslyckades: '+legacy.stderr.trim().split('\n').at(-1));
+  assert.equal(read(output,'utf8'),built.toString('utf8'),'samma resultat med och utan UTF-8-läge');
+  assert.match(read(output,'utf8'),/Kommunkollen/);
+  // Avbrutet bygge: en källfil saknas. Föregående fil ska finnas kvar oförändrad.
+  rmSync(join(dir,'worker','index.js'));
+  const broken=build({PYTHONUTF8:'1'});
+  assert.notEqual(broken.status,0,'bygget ska misslyckas när en källfil saknas');
+  assert.ok(read(output).equals(built),'avbrutet bygge får inte ändra dist/server/index.js ('+read(output).length+' byte i stället för '+built.length+')');
+  assert.deepEqual(list(join(dir,'dist','server')),['index.js'],'inga tillfälliga filer ska ligga kvar');
+ } finally {
+  rmSync(dir,{recursive:true,force:true});
+ }
+ console.log('OK bygget: UTF-8 utan PYTHONUTF8, avbrutet bygge lämnar föregående fil orörd');
+}
