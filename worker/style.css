@@ -292,6 +292,7 @@ code{overflow-wrap:anywhere}
  main{padding-block:1.2rem 2rem}
  .split{padding-top:1.25rem}
  section{margin-top:1.5rem}
+ #senaste>p>a,main>a,.case-body .row>p>a,main>p>a{display:inline-flex;align-items:center;min-height:44px}
 }
 @media(max-width:530px){
  .filters{grid-template-columns:1fr}
