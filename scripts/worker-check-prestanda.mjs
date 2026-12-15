@@ -103,7 +103,12 @@ await check('3. Stadssiluetten som egen fil med lång cache, samma ursprung och 
  assert.match(img,/ src="\/stadssiluett\.svg\?v=[0-9a-z]+"/);
  assert.match(img,/ alt=""/);
  const v=await versioned('/stadssiluett.svg','image/svg+xml');
- const svg=await (await get('/stadssiluett.svg?v='+v)).text();
+ const file=await get('/stadssiluett.svg?v='+v);
+ // Egen CSP om filen öppnas direkt: inget skript, inga externa resurser. Bilden använder bara attribut och interna #-referenser.
+ assert.equal(file.headers.get('content-security-policy'),"default-src 'none'");
+ assert.equal(file.headers.get('x-content-type-options'),'nosniff');
+ const svg=await file.text();
+ assert.doesNotMatch(svg,/<script|<style|style=|on[a-z]+=|href="(?!#)/i);
  assert.match(svg,/^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" [^>]*viewBox="0 0 850 360"/);
  assert.match(svg,/<g id="tree">/);
  const csp=(await get('/')).headers.get('content-security-policy');
@@ -116,6 +121,7 @@ await check('4. /favicon.ico ger ett tomt 204-svar utan HTML',async()=>{
  assert.equal(fav.status,204);
  assert.equal((await fav.arrayBuffer()).byteLength,0);
  assert.equal(fav.headers.get('content-type'),null);
+ assert.equal(fav.headers.get('x-content-type-options'),'nosniff');
 });
 
 if(failures.length){console.log(failures.length+' prov fallerade');process.exit(1);}

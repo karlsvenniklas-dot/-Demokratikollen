@@ -179,18 +179,21 @@ const checksum = text => { let h=0x811c9dc5; for (let i=0;i<text.length;i++) { h
 const assets = {
   '/stil.css': {type:'text/css; charset=utf-8', body:STYLE},
   '/sida.js': {type:'application/javascript; charset=utf-8', body:CLIENT},
-  '/stadssiluett.svg': {type:'image/svg+xml; charset=utf-8', body:skyline()},
+  // Egen CSP om filen öppnas direkt. Bilden behöver varken skript, stilmallar eller externa resurser.
+  '/stadssiluett.svg': {type:'image/svg+xml; charset=utf-8', body:skyline(), csp:"default-src 'none'"},
 };
 for (const asset of Object.values(assets)) asset.version = checksum(asset.body);
 const assetUrl = path => path+'?v='+assets[path].version;
 function staticFile(path,url) {
   // Projektet har ingen ikonfil. Ett tomt svar i stället för en 404-sida i HTML.
-  if (path==='/favicon.ico') return new Response(null,{status:204,headers:{'cache-control':'public, max-age=86400'}});
+  if (path==='/favicon.ico') return new Response(null,{status:204,headers:{'cache-control':'public, max-age=86400','x-content-type-options':'nosniff'}});
   const asset = assets[path];
   if (!asset) return null;
   // Lång cache bara när adressen har aktuellt versionsnummer.
   const cache = url.searchParams.get('v')===asset.version ? 'public, max-age=31536000, immutable' : 'private, max-age=300';
-  return new Response(asset.body,{headers:{'content-type':asset.type,'cache-control':cache,'x-content-type-options':'nosniff'}});
+  const headers={'content-type':asset.type,'cache-control':cache,'x-content-type-options':'nosniff'};
+  if (asset.csp) headers['content-security-policy']=asset.csp;
+  return new Response(asset.body,{headers});
 }
 
 const SCB_URL = 'https://www.scb.se/hitta-statistik/regional-statistik-och-kartor/regionala-indelningar/lan-och-kommuner/lan-och-kommuner-i-kodnummerordning/';
