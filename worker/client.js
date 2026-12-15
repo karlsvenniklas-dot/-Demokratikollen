@@ -77,6 +77,8 @@ function watchView(entries){
     card.append(element('p',entry.label),element('p','Uppgift saknas i det aktuella urvalet.'),remove);
    }
    if(byGroup){
+    // Korten ligger under en grupprubrik (h3) och får därför h4.
+    for(const old of card.querySelectorAll('h3')){const h=element('h4','',old.className);h.append(...old.childNodes);old.replaceWith(h)}
     const form=element('form','','tools');
     const input=element('input');
     input.type='text';
