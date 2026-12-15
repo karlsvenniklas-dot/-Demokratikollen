@@ -97,7 +97,7 @@ async function watchPage(db){
  <noscript>Aktivera JavaScript för att hantera lokala bevakningar.</noscript>
  <nav class="tabs" aria-label="Bevakning"><a id="mina" href="#mina">Mina bevakningar</a><a id="listor" href="#listor">Listor</a><a id="handelser" href="#handelser">Händelser</a></nav>
  <section id="bevakningar"><h2>Dina bevakningar</h2><p class="meta" data-instruction></p>
- <div data-watches></div><div class="tools"><button class="secondary" type="button" data-export>Exportera</button><label class="secondary file-label">Importera från fil<input type="file" id="watch-import" accept="application/json,.json"></label></div>
+ <div data-watches></div><div class="tools"><button class="secondary" type="button" hidden data-js data-export>Exportera</button><label class="secondary file-label" hidden data-js>Importera från fil<input type="file" id="watch-import" accept="application/json,.json"></label></div>
  <p class="meta">Exporten sparar bevakningar och listnamn i en JSON-fil. Vid import behålls dina befintliga bevakningar.</p></section>
  <template id="catalog">${items.map(r=>`<div data-entry="${esc(r.extern_id||r.id)}">${anyCard(r)}</div>`).join('')}</template>
  <template id="events">${events.map(r=>`<div data-entry="${esc(r.id)}">${caseCard(r)}</div>`).join('')}</template>`;
@@ -150,7 +150,7 @@ async function auditPage(db,id){
  const [rows,docs]=await Promise.all([query(db,caseSelect+' ORDER BY h.datum DESC,a.id'),query(db,nationalSelect+' ORDER BY d.datum DESC,d.id')]);
  const all=[...new Map([...rows,...docs].map(r=>[r.id,r])).values()];
  const intro='<p class="meta">Dina bedömningar sparas bara i den här webbläsaren. De ändrar varken källtext eller granskningsstatus. Exportera journalen innan du rensar webbläsarens data.</p><noscript>JavaScript krävs för att spara lokala bedömningar.</noscript>';
- const exportBtn='<button type="button" class="secondary" data-journal>Exportera journal</button>';
+ const exportBtn='<button type="button" class="secondary" hidden data-js data-journal>Exportera journal</button>';
  if(!id)return {title:'Granskningscentral',body:heading('Egen granskning','Granskningscentral','Jämför uppgifterna med originalen och dokumentera din bedömning.')+intro+
  `<section class="searchpanel audit" data-queue><div class="section-title"><h2>Arbetslista</h2>${exportBtn}</div>
  <div class="filters"><label>Sök i listan<input type="search" placeholder="Ämne eller nummer" id="aq"></label>
@@ -187,7 +187,7 @@ async function auditPage(db,id){
  `<div class="tools">${link(r.extern_id?nationalUrl(r):'/arende/'+id,'Visa hela posten')}${exportBtn}</div>
  <div class="audit-grid"><section data-sources><h2>Jämför med originalet</h2>${content}</section>
  <aside class="side"><h2>Min bedömning</h2>${intro}
- <form class="notes" data-audit="${esc(id)}" data-number="${esc(number)}">
+ <form class="notes" hidden data-js data-audit="${esc(id)}" data-number="${esc(number)}">
  <label>Samlat utfall<select required id="opinion"><option value="">Välj utfall</option>${outcomes.map(x=>`<option>${x}</option>`).join('')}</select></label>
  <label>Granskare<input required maxlength="80" id="by" placeholder="Namn eller initialer"></label>
  <label>Anteckning<textarea rows="5" id="memo" maxlength="4000" placeholder="Ange gärna paragraf, sida och vad du har jämfört."></textarea></label>
