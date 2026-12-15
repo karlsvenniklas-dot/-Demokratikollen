@@ -24,6 +24,23 @@ const areaName = row => row.niva === 'REGION' && row.slug === 'halland' ? 'Regio
 const areaPath = row => `/${row.niva === 'REGION' ? 'region' : 'kommun'}/${encodeURIComponent(row.slug)}`;
 const query = async (db, sql, ...values) => (await db.prepare(sql).bind(...values).all()).results;
 
+// Statiska filer. Versionsnumret i adressen är en kontrollsumma av innehållet (FNV-1a, 32 bitar)
+// som räknas ut när modulen laddas, så att det ändras med innehållet och filen kan sparas länge.
+const checksum = text => { let h=0x811c9dc5; for (let i=0;i<text.length;i++) { h^=text.charCodeAt(i); h=Math.imul(h,0x01000193); } return (h>>>0).toString(36); };
+const assets = {
+  '/stil.css': {type:'text/css; charset=utf-8', body:STYLE},
+  '/sida.js': {type:'application/javascript; charset=utf-8', body:CLIENT},
+};
+for (const asset of Object.values(assets)) asset.version = checksum(asset.body);
+const assetUrl = path => path+'?v='+assets[path].version;
+function staticFile(path,url) {
+  const asset = assets[path];
+  if (!asset) return null;
+  // Lång cache bara när adressen har aktuellt versionsnummer.
+  const cache = url.searchParams.get('v')===asset.version ? 'public, max-age=31536000, immutable' : 'private, max-age=300';
+  return new Response(asset.body,{headers:{'content-type':asset.type,'cache-control':cache,'x-content-type-options':'nosniff'}});
+}
+
 const caseSelect = `SELECT a.id,a.rubrik,a.protokollrubrik,a.diarienummer,o.namn AS organ,o.niva,o.omrade_kod,
   h.id AS handelse_id,h.datum,h.paragraf,h.sida,h.granskningsstatus,d.url_original,d.titel AS dokument,d.doktyp,d.mote_id,d.hamtad_tid,g.namn,g.slug,
   CASE WHEN b.justerat=1 THEN 'Justerat beslut' WHEN b.justerat=0 THEN 'Preliminärt beslut' ELSE 'Under beredning' END AS process,
@@ -240,7 +257,7 @@ async function route(request,env) {
  const url=new URL(request.url);
  const path=url.pathname.replace(/\/+$/,'') || '/';
  const db=env.DB;
- if (path==='/stil.css' || path==='/sida.js') return new Response(path==='/stil.css'?STYLE:CLIENT,{headers:{'content-type':path==='/stil.css'?'text/css; charset=utf-8':'application/javascript; charset=utf-8','cache-control':'private, max-age=300','x-content-type-options':'nosniff'}});
+ const file=staticFile(path,url); if (file) return file;
  if (path.startsWith('/api/kallkopia/')) return saveSourceCopy(request,env,url,path.slice('/api/kallkopia/'.length));
  if (path.startsWith('/api/ingest')) return Response.json({enabled:false},{status:404});
  if (path==='/api/riksdagsimport' && request.method==='POST') {

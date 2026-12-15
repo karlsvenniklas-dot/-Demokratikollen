@@ -84,9 +84,9 @@ await check('2. stil.css och sida.js: versionsnummer är kontrollsumma, lång ca
  try{
   // Samma bygge med en ändrad stilmall.
   const source=readFileSync(built,'utf8');
-  const first=source.indexOf('\n');
-  assert.match(source.slice(0,first),/^const STYLE = ".*";$/);
-  writeFileSync(join(tmp,'index.mjs'),source.slice(0,first-2)+'/* ändrad */";'+source.slice(first));
+  const first=source.match(/^const STYLE = ".*"(?=;\r?\n)/);
+  assert.ok(first,'bygget börjar inte med STYLE');
+  writeFileSync(join(tmp,'index.mjs'),first[0].slice(0,-1)+'/* ändrad */"'+source.slice(first[0].length));
   const {default:other}=await import(pathToFileURL(join(tmp,'index.mjs')));
   const otherHome=await (await get('/',other)).text();
   const v=otherHome.match(/\/stil\.css\?v=([0-9a-z]+)"/)[1];
