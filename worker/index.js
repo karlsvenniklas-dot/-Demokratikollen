@@ -318,9 +318,33 @@ async function route(request,env) {
  return shell('Sidan saknas',heading('404','Sidan saknas')+link('/','Gå till översikten'),path,404);
 }
 
+// Knapparna skickar vanliga formulär. Ett felsvar till ett formulär (Accept utan application/json)
+// visas i sidans ram med rubrik och länk tillbaka. Statuskod och JSON-svar ändras inte.
+const formTargets=[
+ [p=>p.startsWith('/api/kallkopia/'),'Källkopian hämtades inte','/kommun/laholm/kallor#kallkopior','Tillbaka till Laholms källor','/kommun'],
+ [p=>p==='/api/riksdagsimport','Importen genomfördes inte','/nationellt#dokument','Tillbaka till Regeringskollen','/nationellt'],
+ [p=>p==='/api/kallkontroll','Källkontrollen genomfördes inte','/kallor#kallkontroll','Tillbaka till Källor och täckning','/kallor'],
+];
+const formHints={403:'Ladda om sidan och försök igen.',404:'',502:'Källan svarade inte som väntat. Försök igen senare.'};
+async function framedError(request,response) {
+ if (response.status<400 || request.headers.get('accept')?.includes('application/json') || /^text\/html/.test(response.headers.get('content-type')||'')) return response;
+ const url=new URL(request.url);
+ const path=url.pathname.replace(/\/+$/,'') || '/';
+ let target;
+ if (request.method==='POST') target=formTargets.find(([match])=>match(path));
+ else if (request.method==='GET' && /^\/arende\/[^/]+$/.test(path) && url.searchParams.get('blad')==='1') target=[,'Granskningsbladet kunde inte skapas','/sok','Sök efter ärendet','/sok'];
+ if (!target) return response;
+ const [,title,back,label,active]=target;
+ const text=(await response.text()).slice(0,300);
+ let message=text;
+ try { message=JSON.parse(text).error||'' } catch {}
+ const hint=formHints[response.status]??'';
+ return shell(title,heading('Fel '+response.status,title,message||'Begäran kunde inte genomföras.')+(hint?`<p>${esc(hint)}</p>`:'')+`<p>${link(back,label)}</p>`,path,response.status,active);
+}
+
 export default {
  async fetch(request,env) {
-   try { return await route(request,env); }
+   try { return await framedError(request,await route(request,env)); }
    catch (error) {
      console.error('Demokratikollen',error.message);
      return shell('Tillfälligt fel',heading('Tillfälligt fel','Sidan kunde inte läsas','Försök igen om en stund.'),new URL(request.url).pathname,500);

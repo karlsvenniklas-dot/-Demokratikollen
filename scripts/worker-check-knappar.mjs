@@ -44,6 +44,52 @@ await check('servern stoppar fortfarande Origin: null och främmande ursprung',a
   }
 });
 
+// 2. Felsvar till formulär visas i sidans ram med rubrik och länk tillbaka. Statuskoder och JSON oförändrade.
+async function framed(response,status,back){
+ assert.equal(response.status,status);
+ assert.match(response.headers.get('content-type')||'',/^text\/html/);
+ const body=await response.text();
+ assert.match(body,/<nav aria-label="Huvudmeny">/);
+ assert.match(body,/<h1>[^<]+<\/h1>/);
+ assert.ok(body.includes('href="'+back+'"'),'länk tillbaka till '+back);
+ return body;
+}
+const html={accept:'text/html,application/xhtml+xml'};
+await check('403 från Hämta källkopia visas i sidans ram',async()=>{
+ const body=await framed(await call('/api/kallkopia/x',{method:'POST',headers:{...html,origin:'null'}}),403,'/kommun/laholm/kallor#kallkopior');
+ assert.match(body,/Begäran måste komma från sajten/);
+});
+await check('404 från Hämta källkopia visas i sidans ram',async()=>{
+ const body=await framed(await call('/api/kallkopia/saknas',{method:'POST',headers:{...html,origin:root}}),404,'/kommun/laholm/kallor#kallkopior');
+ assert.match(body,/Okänd källa/);
+});
+await check('403 från Hämta nu och Hämta dokument från Riksdagen visas i sidans ram',async()=>{
+ await framed(await call('/api/kallkontroll',{method:'POST',headers:{...html,origin:'null'}}),403,'/kallor#kallkontroll');
+ await framed(await call('/api/riksdagsimport',{method:'POST',headers:{...html,origin:'null'}}),403,'/nationellt#dokument');
+ await framed(await call('/api/kallkontroll',{method:'POST',headers:{origin:'null'}}),403,'/kallor#kallkontroll');
+});
+await check('?blad=1 för saknat ärende visas i sidans ram med status 404',async()=>{
+ const body=await framed(await call('/arende/test-missing?blad=1',{headers:html}),404,'/sok');
+ assert.match(body,/Ärendet saknas/);
+});
+await check('JSON-svaren är oförändrade',async()=>{
+ for(const path of ['/api/kallkontroll','/api/riksdagsimport']){
+  const response=await call(path,{method:'POST',headers:{accept:'application/json',origin:'null'}});
+  assert.equal(response.status,403,path);
+  assert.match(response.headers.get('content-type'),/^application\/json/,path);
+  assert.deepEqual(await response.json(),{error:'Otillåtet ursprung'},path);
+ }
+ const copy=await call('/api/kallkopia/x',{method:'POST',headers:{accept:'application/json',origin:'null'}});
+ assert.equal(copy.status,403);
+ assert.equal(await copy.text(),'Begäran måste komma från sajten.');
+ const ingest=await call('/api/ingest');
+ assert.equal(ingest.status,404);
+ assert.deepEqual(await ingest.json(),{enabled:false});
+ const get=await call('/api/kallkopia/x');
+ assert.equal(get.status,405);
+ assert.equal(get.headers.get('allow'),'POST');
+});
+
 globalThis.fetch=realFetch;
 if(failures.length){console.log(failures.length+' prov misslyckades');process.exit(1)}
 console.log('Alla knappprov OK');
