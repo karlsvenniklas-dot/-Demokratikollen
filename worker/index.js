@@ -35,6 +35,8 @@ const assets = {
 for (const asset of Object.values(assets)) asset.version = checksum(asset.body);
 const assetUrl = path => path+'?v='+assets[path].version;
 function staticFile(path,url) {
+  // Projektet har ingen ikonfil. Ett tomt svar i stället för en 404-sida i HTML.
+  if (path==='/favicon.ico') return new Response(null,{status:204,headers:{'cache-control':'public, max-age=86400'}});
   const asset = assets[path];
   if (!asset) return null;
   // Lång cache bara när adressen har aktuellt versionsnummer.
