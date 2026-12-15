@@ -90,6 +90,23 @@ await check('JSON-svaren är oförändrade',async()=>{
  assert.equal(get.headers.get('allow'),'POST');
 });
 
+// 3. Datum som inte är riktiga datum ger ett begripligt meddelande i stället för textjämförelse.
+await check('ogiltiga datum i sökningen ger ett meddelande',async()=>{
+ for(const qs of ['fran=igår','till=2026-13-45','fran=2026-02-30','fran=2026-1-5','till=20260105','fran=2026-01-05x']){
+  const response=await call('/sok?'+qs);
+  assert.equal(response.status,200,qs);
+  const body=await response.text();
+  assert.match(body,/Kontrollera datumet/,qs);
+  assert.match(body,/ÅÅÅÅ-MM-DD/,qs);
+ }
+});
+await check('giltiga datum ger inget datummeddelande',async()=>{
+ const body=await (await call('/sok?fran=2026-01-05&till=2026-02-28')).text();
+ assert.doesNotMatch(body,/Kontrollera datumet/);
+ const reversed=await (await call('/sok?fran=2026-03-01&till=2026-02-28')).text();
+ assert.match(reversed,/Kontrollera datumintervallet/);
+});
+
 globalThis.fetch=realFetch;
 if(failures.length){console.log(failures.length+' prov misslyckades');process.exit(1)}
 console.log('Alla knappprov OK');
