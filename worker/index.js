@@ -198,9 +198,12 @@ async function checkRiksdagen(db) {
   return {success,http,detail,stamp,elapsedMs:Date.now()-started};
 }
 
+// POST tas bara emot med sajtens eget ursprung. Saknat Origin räknas som fel.
+const sameOrigin = (request,url) => request.headers.get('origin')===url.origin;
+
 async function saveSourceCopy(request,env,url,id) {
  if (request.method!=='POST') return new Response(null,{status:405,headers:{Allow:'POST'}});
- if (request.headers.get('origin')!==url.origin) return new Response('Begäran måste komma från sajten.',{status:403});
+ if (!sameOrigin(request,url)) return new Response('Begäran måste komma från sajten.',{status:403});
  const [doc]=await query(env.DB,`SELECT id,url_original FROM dokument
    WHERE id=? AND kalla_id IN ('laholm','laholm-ks') AND doktyp='PROTOKOLL'`,id);
  if (!doc || new URL(doc.url_original).origin!=='https://laholm.se') return new Response('Okänd källa.',{status:404});
@@ -242,16 +245,14 @@ async function route(request,env) {
  if (path.startsWith('/api/kallkopia/')) return saveSourceCopy(request,env,url,path.slice('/api/kallkopia/'.length));
  if (path.startsWith('/api/ingest')) return Response.json({enabled:false},{status:404});
  if (path==='/api/riksdagsimport' && request.method==='POST') {
-   const origin=request.headers.get('origin');
-   if (origin && origin!==url.origin) return Response.json({error:'Otillåtet ursprung'},{status:403});
+   if (!sameOrigin(request,url)) return Response.json({error:'Otillåtet ursprung'},{status:403});
    const result=await importRiksdagen(db);
    return request.headers.get('accept')?.includes('application/json')
      ? Response.json(result,{status:result.result==='FEL'?502:200})
      : Response.redirect(new URL('/nationellt#dokument',url),303);
  }
  if (path==='/api/kallkontroll' && request.method==='POST') {
-   const origin=request.headers.get('origin');
-   if (origin && origin!==url.origin) return Response.json({error:'Otillåtet ursprung'},{status:403});
+   if (!sameOrigin(request,url)) return Response.json({error:'Otillåtet ursprung'},{status:403});
    const result=await checkRiksdagen(db);
    return request.headers.get('accept')?.includes('application/json')
      ? Response.json(result,{status:result.success?200:502})
