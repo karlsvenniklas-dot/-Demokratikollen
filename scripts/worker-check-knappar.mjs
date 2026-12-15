@@ -72,6 +72,15 @@ await check('?blad=1 för saknat ärende visas i sidans ram med status 404',asyn
  const body=await framed(await call('/arende/test-missing?blad=1',{headers:html}),404,'/sok');
  assert.match(body,/Ärendet saknas/);
 });
+await check('felsidans överrubrik är ett vanligt ord, statuskoden finns kvar i svaret',async()=>{
+ for(const [path,init,status] of [['/api/kallkontroll',{method:'POST',headers:{...html,origin:'null'}},403],['/arende/test-missing?blad=1',{headers:html},404]]){
+  const response=await call(path,init);
+  assert.equal(response.status,status,path);
+  const body=await response.text();
+  assert.match(body,/<p class="eyebrow">Något gick fel<\/p>/,path);
+  assert.doesNotMatch(body,/Fel \d{3}/,path);
+ }
+});
 await check('JSON-svaren är oförändrade',async()=>{
  for(const path of ['/api/kallkontroll','/api/riksdagsimport']){
   const response=await call(path,{method:'POST',headers:{accept:'application/json',origin:'null'}});

@@ -339,7 +339,7 @@ async function framedError(request,response) {
  let message=text;
  try { message=JSON.parse(text).error||'' } catch {}
  const hint=formHints[response.status]??'';
- return shell(title,heading('Fel '+response.status,title,message||'Begäran kunde inte genomföras.')+(hint?`<p>${esc(hint)}</p>`:'')+`<p>${link(back,label)}</p>`,path,response.status,active);
+ return shell(title,heading('Något gick fel',title,message||'Begäran kunde inte genomföras.')+(hint?`<p>${esc(hint)}</p>`:'')+`<p>${link(back,label)}</p>`,path,response.status,active);
 }
 
 export default {
