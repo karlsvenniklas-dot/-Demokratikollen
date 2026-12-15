@@ -6,7 +6,7 @@ function shell(title,body,path,status=200,active=path){
  const nav=links.map(([url,label],i)=>`<a href="${url}"${active===url||active.startsWith(url+'/')?' aria-current="page"':''}>${i===3?icon('save'):i===4?icon('search'):''}${label}${i===3?'<span class="count" data-total hidden aria-hidden="true"></span><span class="sr" data-total-label></span>':''}</a>`).join('');
  return new Response(`<!doctype html><html lang="sv"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#123966"><title>${esc(title)} · Demokratikollen</title><link rel="stylesheet" href="/stil.css?v=22"><script defer src="/sida.js?v=22"></script></head><body>
  <a class="skip" href="#innehall">Hoppa till innehållet</a>
- <header><div class="wrap top"><a class="brand" href="/">${logo}Demokratikollen</a><nav aria-label="Huvudmeny">${nav}</nav><details class="mobile"><summary>${icon('menu')}Meny</summary><nav aria-label="Mobilmeny">${nav}${link('/kallor','Källor och täckning')}${link('/metod','Metod')}</nav></details></div></header>
+ <header><div class="wrap top"><a class="brand" href="/">${logo}Demokratikollen</a><nav aria-label="Huvudmeny">${nav}</nav><details class="mobile"><summary>${icon('menu')}Meny</summary><nav aria-label="Mobilmeny">${nav}${footerLinks.map(([url,label])=>link(url,label)).join('')}</nav></details></div></header>
  ${path==='/'||path==='/sok'?'':`<div class="searchbar"><div class="wrap">${searchForm()}${startLink('/sok','Alla sökfilter','filter')}</div></div>`}
  <main id="innehall" class="${path==='/'?'home':'wrap'}" tabindex="-1">${body}</main>
  <div role="status" id="notice"></div>
