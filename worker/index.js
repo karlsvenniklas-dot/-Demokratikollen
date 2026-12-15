@@ -30,6 +30,7 @@ const checksum = text => { let h=0x811c9dc5; for (let i=0;i<text.length;i++) { h
 const assets = {
   '/stil.css': {type:'text/css; charset=utf-8', body:STYLE},
   '/sida.js': {type:'application/javascript; charset=utf-8', body:CLIENT},
+  '/stadssiluett.svg': {type:'image/svg+xml; charset=utf-8', body:skyline()},
 };
 for (const asset of Object.values(assets)) asset.version = checksum(asset.body);
 const assetUrl = path => path+'?v='+assets[path].version;

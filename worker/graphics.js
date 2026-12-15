@@ -22,12 +22,13 @@ const icon=(name,size=20)=>`<svg aria-hidden="true" focusable="false" class="ico
 const logo=`<svg aria-hidden="true" width="38" height="38" viewBox="0 0 40 40"><path fill="#123966" d="M2 3h17a17 17 0 1 1 0 34H2z"/><path fill="#fff" d="m7 15 11-6 11 6v1H7zm2 3h3v9H9zm7.5 0h3v9h-3zM24 18h3v9h-3zM7 29h22v2H7z"/></svg>`;
 
 // Decorative cityscape. All buildings are stylised, no geographical data.
+// Served as its own file, /stadssiluett.svg, and shown with an empty alt text.
 function skyline(){
  const repeat=(n,draw)=>Array.from({length:n},(_,i)=>draw(i)).join('');
  const windows=(x,y,n,m,dx=14,dy=19,w=5,h=10,color='#5683a6')=>`<g fill="${color}">${repeat(m,j=>repeat(n,i=>`<rect x="${x+dx*i}" y="${y+dy*j}" width="${w}" height="${h}" rx=".7"/>`))}</g>`;
  const trees=(xs)=>xs.map(([x,y,s,c])=>`<use href="#tree" transform="translate(${x} ${y}) scale(${s})" color="${c}"/>`).join('');
  const cottage=(x,y,s,wall,roof)=>`<g transform="translate(${x} ${y}) scale(${s})"><path fill="${wall}" d="M0 0v-48l18-20 17 20v48z"/><path fill="#9abed5" d="M35 0v-48h46V0z"/><path fill="${roof}" d="M-3-47l21-24h47l19 24H34L18-65 1-47zM57-64v-10h6v10"/>${windows(7,-41,2,2,14,18,6,10)}${windows(41,-41,3,2,14,18,6,10,'#517b9d')}<path fill="#6185a3" d="M15-54h5v8h-5z"/></g>`;
- return `<svg class="skyline" aria-hidden="true" viewBox="0 0 850 360" fill="none" preserveAspectRatio="xMaxYMax meet">
+ return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 850 360" fill="none" preserveAspectRatio="xMaxYMax meet">
  <defs>
  <linearGradient id="lake" x1="0" x2="0" y1="0" y2="1"><stop stop-color="#b3d5e7"/><stop offset="1" stop-color="#e4f2fa"/></linearGradient>
  <g id="tree"><path fill="currentColor" d="M0-12C-18-10-25-23-18-33c-4-10 3-15 6-16 0-14 19-16 22-4q11 1 8 16c13 10 4 27-18 25"/><path stroke="#214c72" stroke-width="2" d="M0 0v-42m0 23-10-12M0-26l9-10"/></g>

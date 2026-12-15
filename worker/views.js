@@ -58,7 +58,7 @@ async function homePage(db,params) {
  ]);
  const rows=[...cases,...docs].sort(newest).slice(0,5);
  const tabs=[['','Alla'],...Object.entries(levels)];
- return `<section class="hero">${skyline()}<div class="wrap"><div class="intro">
+ return `<section class="hero"><img class="skyline" src="${assetUrl('/stadssiluett.svg')}" alt="" width="850" height="360"><div class="wrap"><div class="intro">
  <h1>Följ ärenden och beslut</h1>
  <p>Sök i offentliga handlingar från Halland och riksdagen.</p>
  ${searchForm()}
