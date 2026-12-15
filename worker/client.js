@@ -120,6 +120,7 @@ function renderWatches(){
   count.hidden=!entries.length;
   count.textContent=String(entries.length);
  }
+ for(const label of document.querySelectorAll('[data-total-label]'))label.textContent=entries.length?' ('+entries.length+(entries.length===1?' bevakad)':' bevakade)'):'';
  for(const b of document.querySelectorAll('[data-watch]')){
   if(!b.dataset.label)continue;
   const saved=entries.some(e=>e.id===b.dataset.watch);
