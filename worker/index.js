@@ -24,14 +24,16 @@ const areaName = row => row.niva === 'REGION' && row.slug === 'halland' ? 'Regio
 const areaPath = row => `/${row.niva === 'REGION' ? 'region' : 'kommun'}/${encodeURIComponent(row.slug)}`;
 const query = async (db, sql, ...values) => (await db.prepare(sql).bind(...values).all()).results;
 
+// Flera belägg på samma sida ger en rad: det första (lägst id) visas, de övriga är sökbara.
 const caseSelect = `SELECT a.id,a.rubrik,a.protokollrubrik,a.diarienummer,o.namn AS organ,o.niva,o.omrade_kod,
   h.id AS handelse_id,h.datum,h.paragraf,h.sida,h.granskningsstatus,d.url_original,d.titel AS dokument,d.doktyp,d.mote_id,d.hamtad_tid,g.namn,g.slug,
   CASE WHEN b.justerat=1 THEN 'Justerat beslut' WHEN b.justerat=0 THEN 'Preliminärt beslut' ELSE 'Under beredning' END AS process,
-  a.ur_arendebeskrivningen,b.villkor_ordagrant,b.text AS beslutstext,e.ordalydelse,e.textmetod,e.tryckt_sida,e.tryckt_slutsida
+  a.ur_arendebeskrivningen,b.villkor_ordagrant,b.text AS beslutstext,e.ordalydelse,e.textmetod,e.tryckt_sida,e.tryckt_slutsida,
+  (SELECT group_concat(x.ordalydelse,' … ') FROM belagg x WHERE x.objekt_typ='BESLUT' AND x.objekt_id=b.id AND x.dokument_id=d.id AND x.sida=h.sida AND x.id<>e.id) AS ovrig_ordalydelse
   FROM arende a JOIN organ o ON o.id=a.organ_id JOIN omrade g ON o.omrade_kod=g.scb_kod
   JOIN arendehandelse h ON h.arende_id=a.id JOIN dokument d ON d.id=h.dokument_id
   LEFT JOIN beslut b ON b.handelse_id=h.id
-  LEFT JOIN belagg e ON e.objekt_typ='BESLUT' AND e.objekt_id=b.id AND e.dokument_id=d.id AND e.sida=h.sida`;
+  LEFT JOIN belagg e ON e.id=(SELECT min(x.id) FROM belagg x WHERE x.objekt_typ='BESLUT' AND x.objekt_id=b.id AND x.dokument_id=d.id AND x.sida=h.sida)`;
 
 const updateText = 'Pilotmaterial läggs in manuellt från offentliga källor. Schemalagd insamling är inte aktiverad.';
 const sourceEvidence = Object.create(null);
@@ -119,7 +121,7 @@ async function casePage(db,id) {
    query(db,`SELECT f.*,e.ordalydelse,e.textmetod,e.tryckt_sida,e.tryckt_slutsida,d.url_original,d.datum AS källdatum,d.titel,d.doktyp,d.mote_id,m.datum AS motesdatum,d.hamtad_tid
      FROM forslag f JOIN arendehandelse h ON h.id=f.handelse_id
      JOIN dokument d ON d.id=COALESCE(f.dokument_id,h.dokument_id) LEFT JOIN mote m ON m.id=d.mote_id
-     LEFT JOIN belagg e ON e.objekt_id=f.id AND e.objekt_typ='FORSLAG' AND e.dokument_id=d.id AND e.sida=f.sida
+     LEFT JOIN belagg e ON e.id=(SELECT min(x.id) FROM belagg x WHERE x.objekt_typ='FORSLAG' AND x.objekt_id=f.id AND x.dokument_id=d.id AND x.sida=f.sida)
      WHERE h.arende_id=? ORDER BY h.datum,f.id`,id),
    query(db,'SELECT k.kommunens_beslut, th.datum AS kommun_datum, th.paragraf AS kommun_paragraf, k.beskrivning, k.till_arende_id, target.diarienummer AS till_diarienummer, g.*, d.url_original, b.sida,b.tryckt_sida,b.tryckt_slutsida FROM arende_koppling k JOIN omrade g ON g.scb_kod=k.till_omrade_kod LEFT JOIN arende target ON target.id=k.till_arende_id LEFT JOIN arendehandelse th ON th.arende_id=target.id AND th.handelsetyp=\'BESLUT\' JOIN belagg b ON b.id=k.belagg_id JOIN dokument d ON d.id=b.dokument_id WHERE k.arende_id=?',id),
    query(db,'SELECT a.id,a.diarienummer,a.rubrik,k.beskrivning,d.url_original,b.sida,b.tryckt_sida,b.tryckt_slutsida FROM arende_koppling k JOIN arende a ON a.id=k.arende_id JOIN belagg b ON b.id=k.belagg_id JOIN dokument d ON d.id=b.dokument_id WHERE k.till_arende_id=?',id),
