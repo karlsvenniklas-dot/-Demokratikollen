@@ -107,6 +107,42 @@ await check('giltiga datum ger inget datummeddelande',async()=>{
  assert.match(reversed,/Kontrollera datumintervallet/);
 });
 
+// 4. Klienten: vanliga meddelanden försvinner, fel står kvar tills nästa meddelande eller Escape.
+// Samma stubbar som scripts/client-check.mjs. Tidtagarna samlas och körs för hand.
+await check('felmeddelanden står kvar, vanliga meddelanden försvinner',async()=>{
+ const handlers={},fields={},keys=[];
+ let timers=[];
+ for(const name of ['#notice','[data-copy]','[data-note]','.mobile','#correction','#reference'])
+  fields[name]={addEventListener:(type,fn)=>handlers[name]=fn,dataset:{}};
+ const notice=fields['#notice'];
+ const context={
+  document:{querySelector:s=>fields[s],querySelectorAll:()=>[],addEventListener:(type,fn)=>{if(type==='keydown')keys.push(fn)},createElement:()=>({remove(){},click(){}}),body:{append(){}}},
+  window:{addEventListener(){}},location:new URL('https://localhost/arende/x'),
+  navigator:{clipboard:{writeText(){}}},localStorage:{getItem:()=>'[]',setItem(){}},
+  Blob,URL:{createObjectURL:()=>'blob:test',revokeObjectURL(){}},
+  setTimeout:fn=>{timers.push(fn);return timers.length},clearTimeout:id=>{if(id)timers[id-1]=null}
+ };
+ vm.runInNewContext(readFileSync('worker/client.js','utf8'),context);
+ const runTimers=()=>{const list=timers;timers=[];list.forEach(fn=>fn?.())};
+ const escape=()=>keys.forEach(fn=>fn({key:'Escape'}));
+ await handlers['[data-copy]']();
+ assert.match(notice.textContent,/Länk kopierad/);
+ runTimers();
+ assert.equal(notice.textContent,'','vanligt meddelande ska försvinna');
+ fields['#correction'].value='';fields['#correction'].focus=()=>{};
+ handlers['[data-note]']();
+ assert.match(notice.textContent,/Beskriv vad som behöver kontrolleras/);
+ runTimers();
+ assert.match(notice.textContent,/Beskriv vad som behöver kontrolleras/,'fel ska stå kvar efter tidtagarna');
+ escape();
+ assert.equal(notice.textContent,'','Escape ska stänga felet');
+ handlers['[data-note]']();
+ await handlers['[data-copy]']();
+ assert.match(notice.textContent,/Länk kopierad/,'nästa meddelande ersätter felet');
+ runTimers();
+ assert.equal(notice.textContent,'');
+});
+
 globalThis.fetch=realFetch;
 if(failures.length){console.log(failures.length+' prov misslyckades');process.exit(1)}
 console.log('Alla knappprov OK');
