@@ -21,7 +21,7 @@ const statusLabel=r=>`<div class="statuses"><span class="process" title="Process
 function searchForm(){
  return `<form class="quicksearch" action="/sok" role="search">${icon('search',23)}<label class="sr" for="snabbsok">Sök i protokoll, ärenden och beslut</label><input id="snabbsok" type="search" name="q" placeholder="Ämne eller nummer" maxlength="160"><button>Sök</button></form>`;
 }
-const watch=(id,name,mini=false,kind='case')=>`<button class="secondary watch${mini?' compact':''}" type="button" aria-pressed="false" data-watch="${esc(id)}" data-kind="${kind}" aria-label="Bevaka ${esc(name)}" data-label="${esc(name)}">${icon('save')}<span${mini?' class="sr"':''}>Bevaka</span></button>`;
+const watch=(id,name,mini=false,kind='case')=>`<button class="secondary watch${mini?' compact':''}" type="button" hidden data-js aria-pressed="false" data-watch="${esc(id)}" data-kind="${kind}" aria-label="Bevaka ${esc(name)}" data-label="${esc(name)}">${icon('save')}<span${mini?' class="sr"':''}>Bevaka</span></button>`;
 const levelTag=r=>`<span class="tag">${icon(levelIcons[r.niva],17)}${levels[r.niva]}</span>`;
 const docDate=d=>d.datum_api||d.datum||'uppgift saknas';
 const documentDates=d=>`<p class="meta">Datum i Riksdagens öppna data (fältet datum): ${esc(docDate(d))}${d.datum_i_dokumentet?`<br>Datum i dokumentet: ${new Intl.DateTimeFormat('sv-SE',{day:'numeric',month:'long',year:'numeric',timeZone:'Europe/Stockholm'}).format(new Date(d.datum_i_dokumentet))}`:''}</p>`;
@@ -111,7 +111,7 @@ async function correctionPage(db,params){
  <p>Anteckningen skickas inte någonstans. Den ändrar inga uppgifter eller statusar i Demokratikollen.</p>
  <div class="notes"><label>Ärende och källhänvisning<textarea id="reference" rows="6" maxlength="3000">${esc(reference)}</textarea></label>
  <label>Vad behöver kontrolleras?<textarea id="correction" rows="5" maxlength="4000"></textarea></label>
- <button type="button" data-note data-case="${esc(row?.id||'')}">Ladda ner notering</button></div></section>`;
+ <noscript>JavaScript krävs för att ladda ner noteringen.</noscript><button type="button" hidden data-js data-note data-case="${esc(row?.id||'')}">Ladda ner notering</button></div></section>`;
 }
 
 // Generate a blank review sheet on demand without recording a review.
@@ -191,6 +191,6 @@ async function auditPage(db,id){
  <label>Samlat utfall<select required id="opinion"><option value="">Välj utfall</option>${outcomes.map(x=>`<option>${x}</option>`).join('')}</select></label>
  <label>Granskare<input required maxlength="80" id="by" placeholder="Namn eller initialer"></label>
  <label>Anteckning<textarea rows="5" id="memo" maxlength="4000" placeholder="Ange gärna paragraf, sida och vad du har jämfört."></textarea></label>
- <button>Spara bedömning</button></form>
+ <button hidden data-js>Spara bedömning</button></form>
  <div id="journal-history"></div></aside></div>`};
 }

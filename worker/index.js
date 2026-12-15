@@ -152,7 +152,7 @@ async function casePage(db,id) {
    `<div class="case-layout"><div class="case-heading"><p class="eyebrow">${esc(areaName(row))} · ${esc(row.diarienummer||missing)}</p>
    <h1>${esc(row.rubrik)}</h1>${statusLabel(row)}${statusNotes}
    ${row.protokollrubrik?`<p><strong>Protokollets rubrik:</strong> ${esc(row.protokollrubrik)}</p>`:''}
-   <div class="tools">${auditLink(id)}${watch(id,row.rubrik)}<button class="secondary" type="button" data-copy>${icon('link')}Kopiera länk</button><button type="button" class="secondary" data-print>${icon('print')}Skriv ut</button><form action="/arende/${esc(id)}" method="get"><button class="secondary" name="blad" value="1">${icon('document')}Hämta granskningsblad</button></form>${link('/rattelser?arende='+encodeURIComponent(id),'Notera fel')}</div><label data-address hidden>Markera och kopiera ärendelänken<input readonly></label></div>
+   <div class="tools">${auditLink(id)}${watch(id,row.rubrik)}<button class="secondary" type="button" hidden data-js data-copy>${icon('link')}Kopiera länk</button><button type="button" class="secondary" hidden data-js data-print>${icon('print')}Skriv ut</button><form action="/arende/${esc(id)}" method="get"><button class="secondary" name="blad" value="1">${icon('document')}Hämta granskningsblad</button></form>${link('/rattelser?arende='+encodeURIComponent(id),'Notera fel')}</div><label data-address hidden>Markera och kopiera ärendelänken<input readonly></label></div>
    <aside class="guide"><div class="side">
    <h2>Beslutsuppgifter</h2><dl>${[['Organ',row.organ],['Datum',date(row.datum)],['Paragraf',row.paragraf],['Diarienummer',row.diarienummer]].map(([label,val])=>`<div><dt>${label}</dt><dd>${esc(val||missing)}</dd></div>`).join('')}</dl>
    ${evidenceLink(row)}
