@@ -44,7 +44,7 @@ const client=readFileSync('worker/client.js','utf8');
 
 // Liten CSS-läsare: regler på toppnivå eller i en viss @media.
 function block(media){
- if(!media)return css;
+ if(!media)return css.replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g,'');
  const start=css.indexOf('@media('+media+'){');
  assert.ok(start>=0,'@media('+media+') saknas');
  let depth=0;
