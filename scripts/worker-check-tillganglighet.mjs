@@ -213,5 +213,33 @@ await check('8. Mobilmenyn har Rättelser och Om, datormenyn är oförändrad',(
  assert.deepEqual([...desktop.matchAll(/href="([^"]+)"/g)].map(m=>m[1]),['/kommun','/region','/nationellt','/bevakning','/sok','/granska']);
 });
 
+await check('9. Utan JavaScript: export, import och bedömningsformuläret är dolda',async ()=>{
+ const watchPage=await page('/bevakning');
+ const queue=await page('/granska');
+ const audit=await page('/granska/prov-1');
+ for(const [what,html,pattern] of [
+  ['Exportera på /bevakning',watchPage,/<button[^>]*data-export[^>]*>/],
+  ['Importera från fil',watchPage,/<label[^>]*file-label[^>]*>(?=Importera)/],
+  ['Exportera journal på /granska',queue,/<button[^>]*data-journal[^>]*>/],
+  ['Exportera journal på /granska/<id>',audit,/<button[^>]*data-journal[^>]*>/],
+  ['bedömningsformuläret',audit,/<form[^>]*data-audit=[^>]*>/]
+ ]){
+  const m=html.match(pattern);
+  assert.ok(m,'hittar inte '+what);
+  assert.match(m[0],/\shidden[\s>]/,what+' visas utan JavaScript');
+  assert.match(m[0],/\sdata-js[\s>]/,what+' saknar data-js');
+ }
+ assert.match(watchPage,/<noscript>[^<]*JavaScript[^<]*<\/noscript>/);
+ assert.match(audit,/<noscript>[^<]*JavaScript[^<]*<\/noscript>/);
+});
+
+await check('10. Fristående länkar direkt i <article> har 44 px tryckyta i mobilbredd',async ()=>{
+ const sources=await page('/kallor');
+ assert.match(sources,/<article><h2>SCB:s områdesregister<\/h2><p>[^<]*<\/p><a href="https:\/\/www\.scb\.se[^"]*">Län och kommuner i kodnummerordning<\/a>/);
+ assert.equal(declaration('article>a','min-height','max-width:735px'),'44px');
+ assert.equal(declaration('article>a','display','max-width:735px'),'inline-flex');
+ assert.equal(declaration('article>a','min-height'),undefined,'ska inte ändras i datorbredd');
+});
+
 if(failures.length){console.log('\n'+failures.length+' kontroller misslyckades.');process.exit(1)}
 console.log('Tillgänglighetsprov OK');
