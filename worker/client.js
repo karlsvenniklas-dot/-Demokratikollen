@@ -2,16 +2,38 @@ const get=s=>document.querySelector(s);
 const key='demokratikollen-bevakning-v1';
 const notice=get('#notice');
 let clearNotice;
-// Vanliga meddelanden försvinner efter 3,6 sekunder. Fel står kvar tills nästa meddelande eller Escape.
+// Vanliga meddelanden försvinner efter 3,6 sekunder. Fel läses upp som alert, står kvar och
+// stängs med knappen, med Escape eller av nästa meddelande. Knappen skapas bara där DOM-metoderna finns.
+function closeNotice(){
+ const hadFocus=closer&&document.activeElement===closer;
+ notice.textContent='';
+ notice.dataset.kind='';
+ notice.setAttribute?.('role','status');
+ if(hadFocus)get('#innehall')?.focus();
+}
+let closer;
+function closeButton(){
+ if(!closer){
+  closer=document.createElement('button');
+  closer.setAttribute('type','button');
+  closer.setAttribute('aria-label','Stäng meddelandet');
+  closer.className='notice-close';
+  closer.textContent='Stäng';
+  closer.addEventListener('click',closeNotice);
+ }
+ return closer;
+}
 function tell(message,error=false){
+ notice.setAttribute?.('role',error?'alert':'status');
  notice.textContent=message;
  notice.dataset.kind=error?'error':'';
+ if(error&&typeof notice.append==='function')notice.append(closeButton());
  clearTimeout(clearNotice);
  if(!error)clearNotice=setTimeout(()=>notice.textContent='',3600);
 }
 const fail=message=>tell(message,true);
 document.addEventListener('keydown',e=>{
- if(e.key==='Escape'&&notice.dataset.kind==='error'){notice.textContent='';notice.dataset.kind=''}
+ if(e.key==='Escape'&&notice.dataset.kind==='error')closeNotice();
 });
 function downloadFile(filename,body,mime){
  const url=URL.createObjectURL(new Blob([body],{type:mime}));

@@ -152,6 +152,53 @@ await check('felmeddelanden står kvar, vanliga meddelanden försvinner',async()
  assert.equal(notice.textContent,'');
 });
 
+// 5. Fel har en synlig stängknapp som fungerar med mus och pekskärm, egen stil och role="alert".
+class Fake {
+ constructor(tag){this.tag=tag;this.children=[];this.attrs={};this.dataset={};this.listeners={};this.text=''}
+ get textContent(){return this.text+this.children.map(c=>c.textContent).join('')}
+ set textContent(v){this.text=String(v);this.children=[]}
+ append(...nodes){for(const n of nodes){n.parent?.children.splice(n.parent.children.indexOf(n),1);n.parent=this;this.children.push(n)}}
+ setAttribute(k,v){this.attrs[k]=String(v)}
+ getAttribute(k){return this.attrs[k]??null}
+ addEventListener(type,fn){(this.listeners[type]??=[]).push(fn)}
+ focus(){focused=this}
+}
+let focused=null;
+await check('fel får stängknapp, felstil och role="alert"',async()=>{
+ const notice=new Fake('div');notice.setAttribute('role','status');
+ const main=new Fake('main'),correction=new Fake('textarea'),handlers={},keys=[];
+ const fields={'#notice':notice,'#innehall':main,'#correction':correction,'#reference':new Fake('textarea')};
+ for(const name of ['[data-copy]','[data-note]','.mobile'])fields[name]={addEventListener:(type,fn)=>handlers[name]=fn,dataset:{}};
+ const context={
+  document:{querySelector:s=>fields[s],querySelectorAll:()=>[],addEventListener:(type,fn)=>{if(type==='keydown')keys.push(fn)},createElement:tag=>new Fake(tag),body:{append(){}},get activeElement(){return focused}},
+  window:{addEventListener(){}},location:new URL('https://localhost/arende/x'),
+  navigator:{clipboard:{writeText(){}}},localStorage:{getItem:()=>'[]',setItem(){}},
+  Blob,URL:{createObjectURL:()=>'blob:test',revokeObjectURL(){}},setTimeout:()=>1,clearTimeout(){}
+ };
+ vm.runInNewContext(readFileSync('worker/client.js','utf8'),context);
+ correction.value='';
+ handlers['[data-note]']();
+ assert.equal(notice.dataset.kind,'error');
+ assert.equal(notice.getAttribute('role'),'alert');
+ const button=notice.children.find(c=>c.tag==='button');
+ assert.ok(button,'stängknapp saknas');
+ assert.equal(button.getAttribute('type'),'button');
+ assert.match(button.getAttribute('aria-label')||button.textContent,/^Stäng meddelandet$/);
+ assert.ok(button.textContent.trim(),'knappen ska ha synlig text');
+ assert.match(notice.text,/Beskriv vad som behöver kontrolleras/);
+ button.focus();
+ button.listeners.click.forEach(fn=>fn({}));
+ assert.equal(notice.textContent,'','klick ska stänga felet');
+ assert.equal(notice.dataset.kind,'');
+ assert.equal(focused,main,'fokus ska inte försvinna när knappen tas bort');
+ await handlers['[data-copy]']();
+ assert.equal(notice.getAttribute('role'),'status');
+ assert.ok(!notice.children.length,'vanliga meddelanden har ingen knapp');
+ const css=readFileSync('worker/style.css','utf8');
+ assert.match(css,/#notice\[data-kind=error\]\{[^}]*background/);
+ assert.match(css,/\.notice-close\{[^}]*pointer-events:auto/);
+});
+
 globalThis.fetch=realFetch;
 if(failures.length){console.log(failures.length+' prov misslyckades');process.exit(1)}
 console.log('Alla knappprov OK');
