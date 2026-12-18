@@ -21,6 +21,8 @@ const DB={prepare(sql){const stmt=db.prepare(sql);return {bind(...args){return {
 db.exec('PRAGMA query_only=ON');
 assert.deepEqual(db.prepare('SELECT count(*) n FROM omrade GROUP BY niva ORDER BY niva').all().map(row=>row.n),[290,21]);
 assert.equal(db.prepare('pragma foreign_key_check').all().length,0);
+// Namnen ska komma fram oförändrade, även när Python skriver med en annan systemkodning.
+for(const [kod,namn] of [['0680','Jönköping'],['1380','Halmstad'],['1381','Laholm'],['05','Östergötlands län']])assert.equal(db.prepare('SELECT namn FROM omrade WHERE scb_kod=?').get(kod)?.namn,namn,kod);
 for(const {name} of db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sok_index_%'").all()){
  const rows=db.prepare('SELECT * FROM "'+name+'"').all();
  assert.ok(!JSON.stringify(rows).includes('EXEMPEL'),name);

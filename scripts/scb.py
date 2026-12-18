@@ -1,6 +1,7 @@
 import csv
 import json
 import re
+import sys
 import unicodedata
 from pathlib import Path
 
@@ -23,4 +24,6 @@ assert len({(area[1],area[3]) for area in areas}) == len(areas)
 assert all(re.fullmatch(r'\d{2}' if area[1]=='REGION' else r'\d{4}', area[0]) for area in areas)
 assert all(area[4] in {row['scb_lanskod'] for row in regions} for area in areas if area[1]=='KOMMUN')
 assert sum(area[-1] for area in areas) == 7
+# Skriv UTF-8 oavsett systemets teckenkodning, så att å, ä och ö inte blir fel på Windows.
+sys.stdout.reconfigure(encoding='utf-8')
 print('const SCB_AREAS = '+json.dumps(areas,ensure_ascii=False)+';')
