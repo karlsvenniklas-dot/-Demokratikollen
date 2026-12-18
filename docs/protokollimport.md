@@ -40,6 +40,9 @@ Arkivet är offentligt. Lägg aldrig riktiga protokoll, utkast eller SQL-filer h
 - Rubrikerna känns igen efter vanliga mönster: "§ 12", "Dnr", "… beslut", "Beslut – Förslag till …", "… förslag till beslut", "… förslag" och "Förslag till beslut på sammanträdet". Avvikande protokoll ger varningar och måste rättas för hand.
 - En innehållsförteckning med samma paragrafnummer hoppas över. Rader som återkommer på många sidor, som sidhuvud, datum och rader om digital signering, tas bort.
 - Förslag som lades på sammanträdet saknar organ. Den som går igenom utkastet anger vem som lade dem.
+- En paragraf med sekretess, till exempel ett ärende om en enskild, får `hoppa_over: true` och en varning. Den blir aldrig ett ärende.
+- Saknar PDF-filen teckentabell blir texten kontrolltecken. Då stoppar verktyget, precis som för en inskannad fil.
+- I ett kommunstyrelseprotokoll står ärenden till fullmäktige ofta som "Kommunstyrelsens förslag till beslut". De blir förslag och får varningen att inget beslut hittades. Den som går igenom utkastet avgör hur de ska föras in.
 - Tryckta sidnummer läses inte ut. PDF-sidnumret används.
 - Bilagor, närvaro, omröstningar och reservationer läses inte in.
 - D1 kör inte filen som en transaktion. Avbryts körningen halvvägs finns de första raderna kvar. Kontrollera och ta bort dem, eller kör om efter rättning.
@@ -52,6 +55,8 @@ Verktyget provades 2026-12-18 på tio offentliga protokoll från kommunstyrelse 
 - Efter rättningarna hittades alla 234 paragrafer, alla diarienummer och beslutet i alla paragrafer utom informationspunkter, som får en varning.
 - Ingen beslutstext innehöll sidhuvud, sidfot eller ett annat avsnitt.
 
-Region Hallands mötessida avvisar automatiska förfrågningar och provades inte. Spärren ska respekteras.
+Ett andra prov gjordes samma dag på elva protokoll från Laholm, Hylte och Halmstad: fullmäktige, kommunstyrelse och fyra nämnder. Före rättningarna hittades till exempel inga diarienummer i Hylte och bara en paragraf i två av Laholms protokoll. Efter rättningarna hittades alla paragrafer och alla diarienummer utom i ärenden med sekretess. Ett protokoll var inskannat och ett saknade teckentabell. Båda stoppades.
+
+Region Hallands mötessida avvisar automatiska förfrågningar och provades inte. Spärren ska respekteras. Varbergs protokoll ligger bakom en sida som kräver JavaScript och provades inte heller.
 
 Provet `scripts/protokoll-check.mjs` kör hela kedjan med det påhittade protokollet i `tests/protokoll/`.

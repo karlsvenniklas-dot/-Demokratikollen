@@ -23,11 +23,12 @@ const BESLUT=/^(?:(.{2,60}?)s\s+)?beslut(?:\s*[–-]\s*förslag till [\wåäö ]
 const FORSLAG=/^(?:(.{2,60}?)s\s+)?förslag(?: till beslut)?(?: på sammanträdet)?\s*:?\s*$/i;
 // Sidfötter och sidhuvuden som inte hör till texten, till exempel "Sida 2 av 5" och "3 (12)".
 const SIDFOT=/^\s*(?:sida\s+)?\d{1,3}\s*(?:\(\s*\d{1,3}\s*\)|av\s+\d{1,3})\s*$|^\s*sida\s+\d{1,3}\s*$|^\s*justerandes\s+sign(?:atur)?\b.*$|^\s*utdragsbestyrkande\b.*$/i;
-const PARAGRAF=/^\s*§\s*(\d{1,4})\b[\s.:–-]*(.*)$/;
+// "§ 12", "§12" och "KF § 12" med organets förkortning först.
+const PARAGRAF=/^\s*(?:[A-ZÅÄÖ]{1,6}\s+)?§\s*(\d{1,4})\b[\s.:–-]*(.*)$/;
 const NUMMER='[A-ZÅÄÖ]{0,8}[\\s-]?\\d{4}[/.:-]\\d{1,6}(?:[./:-]\\d{1,6})*';
 const DNR=new RegExp('\\b(?:dnr|diarienummer|diarienr|ärendenummer)\\.?\\s*:?\\s*('+NUMMER+')','i');
-// Diarienummer sist i rubriken, som "Påhittad förskola, PN 2026/55".
-const DNR_I_RUBRIK=/,\s*([A-ZÅÄÖ]{1,8}[\s-]\d{4}[/-]\d{1,6})\s*$/;
+// Diarienummer sist i rubriken, som "Påhittad förskola, PN 2026/55" eller "Påhittad förskola (2026 PN0055)".
+const DNR_I_RUBRIK=/(?:,\s*([A-ZÅÄÖ]{1,8}[\s-]\d{4}[/-]\d{1,6})|\s*\((\d{4}\s?[A-ZÅÄÖ]{1,8}\s?\d{1,6})\))\s*$/;
 const arRubrik=t=>BESLUT.test(t)||FORSLAG.test(t)||RUBRIKER.test(t);
 
 const fel=text=>{throw Object.assign(new Error(text),{anvandarfel:true})};
@@ -50,32 +51,47 @@ export function utkast(text,meta){
  const sidor=text.replace(/\r\n?/g,'\n').split('\f');
  if(sidor.length>1&&!sidor.at(-1).trim())sidor.pop();
  if(!sidor.some(s=>s.trim()))fel('Texten är tom. Är PDF-filen inskannad? Då behövs textigenkänning först, och den ska granskas.');
+ // Saknar PDF-filen teckentabell blir texten kontrolltecken i stället för bokstäver.
+ const tecken=sidor.join('').replace(/\s/g,'');
+ if(tecken.length&&(tecken.match(/[\x00-\x1f]/g)||[]).length/tecken.length>0.05)fel('Texten går inte att läsa: den består mest av kontrolltecken. PDF-filen saknar troligen teckentabell. Då behövs textigenkänning först, och den ska granskas.');
  const varningar=[];
  const tomma=sidor.map((s,i)=>s.trim()?0:i+1).filter(Boolean);
  if(tomma.length)varningar.push('Sidor utan text: '+tomma.join(', ')+'. De kan vara inskannade.');
  // Rader som återkommer på många sidor är sidhuvuden och sidfötter, till exempel nämndens namn
- // och datum eller en rad om digital signering. Siffror räknas som lika. Rubriker behålls.
+ // och datum eller en rad om digital signering. Siffror räknas som lika. Rubriker och
+ // diarienummer behålls, eftersom "(2026 PN0055)" annars blir lika på varje sida.
  const norm=r=>ren(r).replace(/[0-9A-F]{16,}/g,'#').replace(/\d+/g,'#');
  const antal=new Map();
  for(const s of sidor)for(const r of new Set(s.split('\n').map(norm).filter(Boolean)))antal.set(r,(antal.get(r)||0)+1);
  const grans=Math.max(3,Math.ceil(sidor.length*0.3));
- const brus=r=>{const n=norm(r);return SIDFOT.test(r)||(antal.get(n)>=grans&&!arRubrik(ren(r))&&!PARAGRAF.test(r))};
+ const brus=r=>{const n=norm(r);return SIDFOT.test(r)||(antal.get(n)>=grans&&!arRubrik(ren(r))&&!PARAGRAF.test(r)&&!DNR.test(r)&&!DNR_I_RUBRIK.test(' '+ren(r)))};
  const rader=[];
  sidor.forEach((s,i)=>{for(const r of s.split('\n'))if(!brus(r))rader.push({text:r,sida:i+1})});
  // Paragrafer. Många protokoll börjar med en innehållsförteckning med samma nummer, och en
  // lång paragraf kan ha "§ 12 forts." på nästa sida. För varje nummer används den förekomst
  // som har mest text fram till nästa paragrafrad med ett annat nummer.
- const starter=rader.map((r,k)=>({k,m:r.text.match(PARAGRAF)})).filter(x=>x.m).map(x=>({k:x.k,nummer:Number(x.m[1]),rest:ren(x.m[2])}));
+ // En lagrum som "enligt 9 § 8 LSS" kan brytas så att "§ 8 LSS" hamnar först på en rad. Det är
+ // ingen paragraf om raden före slutar med ett kort tal och det som följer är en förkortning.
+ const forraText=k=>{for(let q=k-1;q>=0;q--){const x=ren(rader[q].text);if(x)return x}return ''};
+ const lagrum=(k,rest)=>/\s\d{1,3}$/.test(forraText(k))&&/^(?:[A-ZÅÄÖ]{2,5}|kap\.?|st\.?|p\.)(?:\s|$|[.,])/.test(rest);
+ const starter=rader.map((r,k)=>({k,m:r.text.match(PARAGRAF)})).filter(x=>x.m&&!lagrum(x.k,ren(x.m[2]))).map(x=>({k:x.k,nummer:Number(x.m[1]),rest:ren(x.m[2])}));
  const langd=(s,j)=>{let slut=rader.length;for(let q=j+1;q<starter.length;q++)if(starter[q].nummer!==s.nummer){slut=starter[q].k;break}
   return rader.slice(s.k+1,slut).reduce((n,r)=>n+ren(r.text).length,0)};
- const basta=new Map();
  // En rad i en innehållsförteckning är kort och har punktlinje eller sidnummer sist.
  const forteckning=(s,j)=>{const slut=starter[j+1]?.k??rader.length;const del=[s.rest,...rader.slice(s.k+1,slut).map(r=>ren(r.text))].filter(Boolean);
-  return del.length<=5&&del.some(l=>/\.{4,}/.test(l)||/\s\d{1,3}(\s*-\s*\d{1,3})?$/.test(l))};
- starter.forEach((s,j)=>{const l=forteckning(s,j)?-1:langd(s,j);if(!basta.has(s.nummer)||l>basta.get(s.nummer).l||l<0&&basta.get(s.nummer).l<0)basta.set(s.nummer,{...s,l})});
- let valda=[...basta.values()].sort((x,y)=>x.k-y.k);
- // Behåll bara paragrafer i stigande ordning, annars är något en hänvisning.
- valda=valda.filter((s,i)=>valda.slice(0,i).every(f=>f.nummer<s.nummer));
+  // Sidnumret står på paragrafraden eller raden efter. En kort paragraf med sekretess kan
+  // annars se ut som en förteckning, till exempel "Sekretess enligt 26 kap. 1 §" och ett nummer.
+  return del.length<=5&&del.slice(0,2).some((l,q)=>/\.{4,}/.test(l)||/\s\d{1,3}(\s*-\s*\d{1,3})?$/.test(l)&&!/^§/.test(del[q+1]||''))};
+ // Välj den följd av paragrafrader i stigande nummerordning som täcker mest text och, vid
+ // lika mycket, har flest paragrafer. Förteckningen har nästan ingen text under varje rad,
+ // och en hänvisning som "§ 97." i löptexten tar bara text från paragrafen den står i.
+ // Rader i en förteckning med punktlinje eller sidnummer räknas inte.
+ const kand=starter.map((s,j)=>({...s,l:forteckning(s,j)?-1:langd(s,j)})).filter(s=>s.l>=0);
+ const best=kand.map(s=>({n:1,t:s.l,fore:-1}));
+ kand.forEach((s,i)=>{for(let j=0;j<i;j++)if(kand[j].nummer<s.nummer){const n=best[j].n+1,tt=best[j].t+s.l;
+  if(tt>best[i].t||tt===best[i].t&&n>best[i].n)best[i]={n,t:tt,fore:j}}});
+ let i=-1;best.forEach((b,q)=>{if(i<0||b.t>best[i].t||b.t===best[i].t&&b.n>best[i].n)i=q});
+ let valda=[];while(i>=0){valda.unshift(kand[i]);i=best[i].fore}
  if(!valda.length)fel('Hittade inga paragrafer (rader som börjar med §).');
  const paragrafer=valda.map((s,i)=>{
   const slut=valda[i+1]?.k??rader.length;
@@ -87,11 +103,12 @@ export function utkast(text,meta){
    // Rubriken är de första raderna med text, fram till en avsnittsrubrik eller tom rad.
    const delar=[];
    while(egna.length&&!ren(egna[0].text))egna.shift();
-   while(egna.length&&ren(egna[0].text)&&!arRubrik(ren(egna[0].text))&&delar.length<5)delar.push(ren(egna.shift().text));
+   // En rubrik slutar inte med punkt. En sådan rad efter den första är löptext.
+   while(egna.length&&ren(egna[0].text)&&!arRubrik(ren(egna[0].text))&&delar.length<5&&!(delar.length&&/\.$/.test(ren(egna[0].text))))delar.push(ren(egna.shift().text));
    rubrik=delar.join(' ')||null;
   }
   const iSlut=rubrik?.match(DNR_I_RUBRIK);
-  if(iSlut){dnr=dnr||iSlut[1];rubrik=ren(rubrik.slice(0,iSlut.index))}
+  if(iSlut){dnr=dnr||iSlut[1]||iSlut[2];rubrik=ren(rubrik.slice(0,iSlut.index))}
   return {nummer:s.nummer,sida:rader[s.k].sida,rubrik,dnr,rader:egna};
  });
  const ut=paragrafer.map(x=>{
@@ -115,8 +132,11 @@ export function utkast(text,meta){
    return {organ_namn:s.organ,ordalydelse:stycke(s.rader),sida:s.sida,omskrivning:''};
   });
   const beslut=beslutsdelar[0];
+  // Ärenden om enskilda med sekretess ska aldrig läggas in. De markeras för att hoppas över.
+  const sekretess=/\bsekretess enligt\b|^sekretessärende/im.test((x.rubrik||'')+'\n'+helText);
+  if(sekretess)v.unshift('Paragrafen omfattas av sekretess och hoppas över. Lägg inte in den.');
   return {paragraf:'§ '+x.nummer,rubrik:x.rubrik,diarienummer:dnr,sida:x.sida,
-   arende_id:null,nytt_arende:null,hoppa_over:false,
+   arende_id:null,nytt_arende:null,hoppa_over:sekretess,
    beslut:beslut?{ordalydelse:stycke(beslut.rader),sida:beslut.sida,omskrivning:''}:null,
    forslag,varningar:v};
  });

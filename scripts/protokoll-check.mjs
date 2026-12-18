@@ -125,4 +125,27 @@ await check('Stil B: förteckning med sidnummer, "§ N" ensamt och diarienummer 
  assert.equal(u.paragrafer[1].beslut,null);
 });
 
+await check('Stil C: "KF § N", "§N", diarienummer i parentes, lagrum över två rader och sekretess',()=>{
+ const u=utkast(readFileSync('tests/protokoll/pahittat-protokoll-c.txt','utf8'),{...meta,datum:'2026-06-02'});
+ assert.deepEqual(u.paragrafer.map(p=>[p.paragraf,p.rubrik,p.diarienummer,p.sida]),[
+  ['§ 50','Påhittad lekplats','PN-2026/00101',2],
+  ['§ 51','Ansökan om påhittat stöd enligt 9 § 8 LSS','PN-2026/00102',2],
+  ['§ 52','Påhittade meddelanden','2026 PN0007',3]],'förteckningen, "§ 8 LSS" och hänvisningen "§ 97." är inga paragrafer');
+ const [p50,p51,p52]=u.paragrafer;
+ assert.equal(p50.beslut.ordalydelse,'Provnämnden bygger en påhittad lekplats, se även\n§ 97.','hänvisningen står kvar i texten');
+ assert.equal(p51.hoppa_over,true,'sekretess hoppas över');
+ assert.match(p51.varningar[0],/sekretess/);
+ assert.equal(p52.hoppa_over,false);
+ const g=structuredClone(u);g.protokoll.justerat=true;
+Object.assign(g.paragrafer[0],{arende_id:'prov-lekplats',nytt_arende:true});g.paragrafer[0].beslut.omskrivning='Påhittad omskrivning.';
+ Object.assign(g.paragrafer[2],{arende_id:'prov-meddelanden',nytt_arende:true});g.paragrafer[2].beslut.omskrivning='Påhittad omskrivning.';
+ // Sidtexten ur det offentliga protokollet följer med som den är. Paragrafen blir inget ärende.
+ const utomSidor=sql(g).split(/;\s*\n/).filter(s=>!/INSERT INTO dokument_sida/.test(s)).join('\n');
+ assert.match(utomSidor,/Påhittad lekplats/);
+ assert.doesNotMatch(utomSidor,/påhittat stöd|PN-2026\/00102/,'en paragraf med sekretess blir inget ärende, beslut eller sökord');
+});
+await check('Text med kontrolltecken i stället för bokstäver stoppas',()=>{
+ assert.throws(()=>utkast(readFileSync('tests/protokoll/kontrolltecken.txt','utf8'),meta),/kontrolltecken/);
+});
+
 done();
