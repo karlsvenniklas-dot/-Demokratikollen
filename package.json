@@ -1,6 +1,7 @@
 {
   "name": "demokratikollen",
   "private": true,
+  "type": "module",
   "description": "Offentlig utvecklingskopia av Demokratikollen. Inga beroenden.",
   "engines": {"node": ">=24"},
   "scripts": {"test": "node scripts/prov.mjs"}

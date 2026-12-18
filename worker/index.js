@@ -69,19 +69,24 @@ async function listPage(db,level){
   areaList(rows.filter(r=>!r.aktiv),'ovriga',regional?'Övriga län · Ingen insamling ännu':'Övriga kommuner · Ingen insamling ännu');
 }
 async function areaPage(db, level, slug, tab) {
+  // Okänd flik ger 404 innan databasen frågas.
+  const nav = [['','Översikt'],['/moten','Möten'],['/arenden','Ärenden'],['/beslutstidslinje','Beslutstidslinje'],['/politiker','Politiker'],['/statistik','Statistik'],['/valloften','Vallöften'],['/kallor','Källor']];
+  if (!nav.some(([suffix])=>suffix===(tab?'/'+tab:''))) return null;
   const [area] = await query(db,'SELECT * FROM omrade WHERE niva=? AND slug=?',level,slug);
   if (!area) return null;
   const title = areaName(area);
   if(!area.aktiv)return {title,body:crumbs([[level==='REGION'?'/region':'/kommun',level==='REGION'?'Landstingskollen':'Kommunkollen']])+heading('Områdesregister',title)+box(noData,`Demokratikollen har inte samlat in uppgifter för ${title}. Det betyder inte att inget har hänt.`)};
-  const sources = await query(db,sourceCounts+' WHERE k.omrade_kod=? ORDER BY k.namn',area.scb_kod);
-  const [cases, latestCases, meetings, related, searches, originals] = await Promise.all([
-    query(db,caseSelect+' WHERE o.omrade_kod=? ORDER BY h.datum DESC,h.id LIMIT 50',area.scb_kod),
-    query(db,caseSelect+' WHERE o.omrade_kod=? AND '+latestEvent+' ORDER BY h.datum DESC,h.id LIMIT 50',area.scb_kod),
-    query(db,'SELECT m.id,m.datum,o.namn FROM mote m JOIN organ o ON o.id=m.organ_id WHERE o.omrade_kod=? ORDER BY m.datum DESC LIMIT 50',area.scb_kod),
-    query(db,`SELECT a.id,a.diarienummer,a.rubrik,t.id AS target,t.diarienummer AS kommun_dnr,g.namn
+  // Bara det som fliken visar hämtas.
+  const overview=!tab;
+  const [sources, cases, latestCases, meetings, related, searches, originals] = await Promise.all([
+    overview||tab==='kallor' ? query(db,sourceCounts+' WHERE k.omrade_kod=? ORDER BY k.namn',area.scb_kod) : [],
+    tab==='beslutstidslinje' ? query(db,caseSelect+' WHERE o.omrade_kod=? ORDER BY h.datum DESC,h.id LIMIT 50',area.scb_kod) : [],
+    overview||tab==='arenden' ? query(db,caseSelect+' WHERE o.omrade_kod=? AND '+latestEvent+' ORDER BY h.datum DESC,h.id LIMIT 50',area.scb_kod) : [],
+    tab==='moten' ? query(db,'SELECT m.id,m.datum,o.namn FROM mote m JOIN organ o ON o.id=m.organ_id WHERE o.omrade_kod=? ORDER BY m.datum DESC LIMIT 50',area.scb_kod) : [],
+    overview ? query(db,`SELECT a.id,a.diarienummer,a.rubrik,t.id AS target,t.diarienummer AS kommun_dnr,g.namn
       FROM arende_koppling k JOIN arende a ON a.id=k.arende_id JOIN organ o ON o.id=a.organ_id
       JOIN arende t ON t.id=k.till_arende_id JOIN omrade g ON g.scb_kod=k.till_omrade_kod
-      WHERE o.omrade_kod=? AND o.niva='REGION' AND g.niva='KOMMUN' ORDER BY g.namn,a.diarienummer`,area.scb_kod),
+      WHERE o.omrade_kod=? AND o.niva='REGION' AND g.niva='KOMMUN' ORDER BY g.namn,a.diarienummer`,area.scb_kod) : [],
     tab==='kallor' ? query(db,`SELECT l.* FROM protokollsokning l JOIN kalla k ON k.id=l.kalla_id
       WHERE k.omrade_kod=? ORDER BY l.motesdatum`,area.scb_kod) : [],
     tab==='kallor' && slug==='laholm' ? query(db,`SELECT d.id,d.titel,
@@ -89,8 +94,6 @@ async function areaPage(db, level, slug, tab) {
       FROM dokument d JOIN kalla k ON k.id=d.kalla_id WHERE k.omrade_kod=? ORDER BY d.datum`,area.scb_kod) : []
   ]);
   const base = areaPath(area);
-  const nav = [['','Översikt'],['/moten','Möten'],['/arenden','Ärenden'],['/beslutstidslinje','Beslutstidslinje'],['/politiker','Politiker'],['/statistik','Statistik'],['/valloften','Vallöften'],['/kallor','Källor']];
-  if (!nav.some(([suffix])=>suffix===(tab?'/'+tab:''))) return null;
   const sourcesPanel = '<section><h2>Offentliga källor</h2>'+sourceList(sources)+'</section>';
   const content = {
     moten: meetings.length ? meetings.map(m=>`<article class="row"><h3>${link(meetingPath(m.id),m.namn)}</h3><p>${date(m.datum)}</p></article>`).join('') : box(noData,'Möten och protokoll har ännu inte lagts in.'),
