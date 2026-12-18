@@ -362,3 +362,11 @@ code{overflow-wrap:anywhere}
 .local-grid .row{margin:0;box-shadow:none}
 .local-grid h3{font-size:1.12rem}
 @media(max-width:600px){.personal{padding:1rem}.home-picker{width:100%;margin-top:.45rem}.personal nav a{padding:.25rem}}
+.status-note strong{color:var(--navy)}
+.side ul.plain{margin:0 0 .8rem;padding-left:1.1rem;color:var(--muted)}
+.side ul.plain li{margin:.3rem 0}
+.terms{display:grid;grid-template-columns:max-content 1fr;gap:.45rem 1.2rem;margin:0 0 1.4rem}
+.terms dt{font-weight:700;color:var(--navy)}
+.terms dd{margin:0}
+.hint{margin-top:1rem;font-weight:600}
+@media(max-width:530px){.terms{grid-template-columns:1fr;gap:.1rem}.terms dd{margin-bottom:.6rem}}
