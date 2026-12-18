@@ -16,13 +16,19 @@ import {pathToFileURL} from 'node:url';
 export const TEXTMETOD='Automatisk textutvinning ur PDF, inte granskad';
 // Ärenden som inte får ändras av importen.
 const SKYDDADE=[/KS0236/i];
-const RUBRIKER=/^(ärendebeskrivning|ärendet|sammanfattning|beslutsunderlag|underlag|yrkanden?|yrkande och propositionsordning|propositionsordning|beslutsgång|omröstning|reservation(er)?|protokollsanteckning(ar)?|jäv|expedieras( till)?|skickas till|beslutet skickas till|justerandes signatur|utdragsbestyrkande)\s*:?\s*$/i;
-const BESLUT=/^(?:(.{2,60}?)s\s+)?beslut\s*:?\s*$/i;
-const FORSLAG=/^(?:(.{2,60}?)s\s+)?förslag till beslut\s*:?\s*$/i;
+const RUBRIKER=/^(ärendebeskrivning|ärendet|sammanfattning|sammanfattning av ärendet|beskrivning av ärendet|motivering av beslut|beslutsmotivering|motivering|underlag för beslut|ekonomi|ansvarig|beslutsunderlag|underlag|yrkanden?|yrkande och propositionsordning|propositionsordning|beslutsgång|omröstning|reservation(er)?|protokollsanteckning(ar)?|jäv|expedieras( till)?|skickas till|beslutet skickas till|justerandes signatur|utdragsbestyrkande)\s*:?\s*$/i;
+// "Beslut – Förslag till kommunfullmäktige" är nämndens beslut att föreslå något.
+const BESLUT=/^(?:(.{2,60}?)s\s+)?beslut(?:\s*[–-]\s*förslag till [\wåäö ]{2,40})?\s*:?\s*$/i;
+// "Arbetsutskottets förslag till beslut", "Valberedningens förslag", "Förslag till beslut på sammanträdet".
+const FORSLAG=/^(?:(.{2,60}?)s\s+)?förslag(?: till beslut)?(?: på sammanträdet)?\s*:?\s*$/i;
 // Sidfötter och sidhuvuden som inte hör till texten, till exempel "Sida 2 av 5" och "3 (12)".
 const SIDFOT=/^\s*(?:sida\s+)?\d{1,3}\s*(?:\(\s*\d{1,3}\s*\)|av\s+\d{1,3})\s*$|^\s*sida\s+\d{1,3}\s*$|^\s*justerandes\s+sign(?:atur)?\b.*$|^\s*utdragsbestyrkande\b.*$/i;
 const PARAGRAF=/^\s*§\s*(\d{1,4})\b[\s.:–-]*(.*)$/;
-const DNR=/\b(?:dnr|diarienummer|diarienr)\.?\s*:?\s*([A-ZÅÄÖ]{0,8}\s?\d{4}[/.:-]\d{1,6}(?:[./:-]\d{1,6})*)/i;
+const NUMMER='[A-ZÅÄÖ]{0,8}[\\s-]?\\d{4}[/.:-]\\d{1,6}(?:[./:-]\\d{1,6})*';
+const DNR=new RegExp('\\b(?:dnr|diarienummer|diarienr|ärendenummer)\\.?\\s*:?\\s*('+NUMMER+')','i');
+// Diarienummer sist i rubriken, som "Delårsrapport 2026, KS 2026/101".
+const DNR_I_RUBRIK=/,\s*([A-ZÅÄÖ]{1,8}[\s-]\d{4}[/-]\d{1,6})\s*$/;
+const arRubrik=t=>BESLUT.test(t)||FORSLAG.test(t)||RUBRIKER.test(t);
 
 const fel=text=>{throw Object.assign(new Error(text),{anvandarfel:true})};
 const datumOk=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
@@ -47,22 +53,51 @@ export function utkast(text,meta){
  const varningar=[];
  const tomma=sidor.map((s,i)=>s.trim()?0:i+1).filter(Boolean);
  if(tomma.length)varningar.push('Sidor utan text: '+tomma.join(', ')+'. De kan vara inskannade.');
- // Dela upp i paragrafer. Varje rad får sitt PDF-sidnummer.
- const paragrafer=[];let p=null;
- sidor.forEach((sida,i)=>{for(const rad of sida.split('\n')){
-  const m=rad.match(PARAGRAF);
-  // Ett lägre eller samma nummer är en hänvisning eller ett sidhuvud, inte en ny paragraf.
-  if(m&&(!p||Number(m[1])>p.nummer)){p={nummer:Number(m[1]),sida:i+1,rader:[],rubrik:ren(m[2])||null};paragrafer.push(p);continue}
-  if(p&&!SIDFOT.test(rad))p.rader.push({text:rad,sida:i+1});
- }});
- if(!paragrafer.length)fel('Hittade inga paragrafer (rader som börjar med §).');
- const nummer=paragrafer.map(x=>x.nummer);
- if(new Set(nummer).size!==nummer.length)varningar.push('Samma paragrafnummer förekommer flera gånger: kontrollera uppdelningen.');
+ // Rader som återkommer på många sidor är sidhuvuden och sidfötter, till exempel nämndens namn
+ // och datum eller en rad om digital signering. Siffror räknas som lika. Rubriker behålls.
+ const norm=r=>ren(r).replace(/[0-9A-F]{16,}/g,'#').replace(/\d+/g,'#');
+ const antal=new Map();
+ for(const s of sidor)for(const r of new Set(s.split('\n').map(norm).filter(Boolean)))antal.set(r,(antal.get(r)||0)+1);
+ const grans=Math.max(3,Math.ceil(sidor.length*0.3));
+ const brus=r=>{const n=norm(r);return SIDFOT.test(r)||(antal.get(n)>=grans&&!arRubrik(ren(r))&&!PARAGRAF.test(r))};
+ const rader=[];
+ sidor.forEach((s,i)=>{for(const r of s.split('\n'))if(!brus(r))rader.push({text:r,sida:i+1})});
+ // Paragrafer. Många protokoll börjar med en innehållsförteckning med samma nummer, och en
+ // lång paragraf kan ha "§ 12 forts." på nästa sida. För varje nummer används den förekomst
+ // som har mest text fram till nästa paragrafrad med ett annat nummer.
+ const starter=rader.map((r,k)=>({k,m:r.text.match(PARAGRAF)})).filter(x=>x.m).map(x=>({k:x.k,nummer:Number(x.m[1]),rest:ren(x.m[2])}));
+ const langd=(s,j)=>{let slut=rader.length;for(let q=j+1;q<starter.length;q++)if(starter[q].nummer!==s.nummer){slut=starter[q].k;break}
+  return rader.slice(s.k+1,slut).reduce((n,r)=>n+ren(r.text).length,0)};
+ const basta=new Map();
+ // En rad i en innehållsförteckning är kort och har punktlinje eller sidnummer sist.
+ const forteckning=(s,j)=>{const slut=starter[j+1]?.k??rader.length;const del=[s.rest,...rader.slice(s.k+1,slut).map(r=>ren(r.text))].filter(Boolean);
+  return del.length<=5&&del.some(l=>/\.{4,}/.test(l)||/\s\d{1,3}(\s*-\s*\d{1,3})?$/.test(l))};
+ starter.forEach((s,j)=>{const l=forteckning(s,j)?-1:langd(s,j);if(!basta.has(s.nummer)||l>basta.get(s.nummer).l||l<0&&basta.get(s.nummer).l<0)basta.set(s.nummer,{...s,l})});
+ let valda=[...basta.values()].sort((x,y)=>x.k-y.k);
+ // Behåll bara paragrafer i stigande ordning, annars är något en hänvisning.
+ valda=valda.filter((s,i)=>valda.slice(0,i).every(f=>f.nummer<s.nummer));
+ if(!valda.length)fel('Hittade inga paragrafer (rader som börjar med §).');
+ const paragrafer=valda.map((s,i)=>{
+  const slut=valda[i+1]?.k??rader.length;
+  const egna=rader.slice(s.k+1,slut).filter(r=>!(PARAGRAF.test(r.text)&&Number(r.text.match(PARAGRAF)[1])===s.nummer));
+  let dnr=null,rubrik=s.rest;
+  const iRad=rubrik.match(DNR);
+  if(iRad){dnr=iRad[1];rubrik=ren(rubrik.replace(iRad[0],''))}
+  if(!rubrik){
+   // Rubriken är de första raderna med text, fram till en avsnittsrubrik eller tom rad.
+   const delar=[];
+   while(egna.length&&!ren(egna[0].text))egna.shift();
+   while(egna.length&&ren(egna[0].text)&&!arRubrik(ren(egna[0].text))&&delar.length<5)delar.push(ren(egna.shift().text));
+   rubrik=delar.join(' ')||null;
+  }
+  const iSlut=rubrik?.match(DNR_I_RUBRIK);
+  if(iSlut){dnr=dnr||iSlut[1];rubrik=ren(rubrik.slice(0,iSlut.index))}
+  return {nummer:s.nummer,sida:rader[s.k].sida,rubrik,dnr,rader:egna};
+ });
  const ut=paragrafer.map(x=>{
   const v=[];
-  if(!x.rubrik){const forsta=x.rader.find(r=>r.text.trim());x.rubrik=forsta?ren(forsta.text):null;if(forsta)x.rader.splice(x.rader.indexOf(forsta),1)}
   const helText=x.rader.map(r=>r.text).join('\n');
-  const dnr=helText.match(DNR)?.[1]?.replace(/\s+/g,' ')||null;
+  const dnr=(x.dnr||helText.match(DNR)?.[1])?.replace(/\s+/g,' ')||null;
   if(!dnr)v.push('Diarienummer hittades inte.');
   // Dela paragrafen i avsnitt efter rubrikraderna.
   const avsnitt=[];let a=null;
@@ -76,7 +111,7 @@ export function utkast(text,meta){
   if(!beslutsdelar.length)v.push('Inget avsnitt med rubriken Beslut hittades.');
   if(beslutsdelar.length>1)v.push('Flera avsnitt med rubriken Beslut: bara det första är med. Kontrollera mot protokollet.');
   const forslag=avsnitt.filter(s=>s.typ==='forslag'&&stycke(s.rader)).map(s=>{
-   if(!s.organ)v.push('Förslag utan angivet organ på PDF-sidan '+s.sida+'.');
+   if(!s.organ)v.push('Förslag utan angivet organ på PDF-sidan '+s.sida+': ange vem som lade det.');
    return {organ_namn:s.organ,ordalydelse:stycke(s.rader),sida:s.sida,omskrivning:''};
   });
   const beslut=beslutsdelar[0];

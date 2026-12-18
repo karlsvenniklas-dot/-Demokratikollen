@@ -103,4 +103,26 @@ await check('Apostrofer och radbrytningar i texten bryter inte SQL-filen',()=>{
  assert.equal(db.prepare("SELECT count(*) n FROM arende").get().n,2);
 });
 
+await check('Stil A: innehållsförteckning, "§ N Dnr …" och sidhuvud med signering på varje sida',()=>{
+ const u=utkast(readFileSync('tests/protokoll/pahittat-protokoll-a.txt','utf8'),{...meta,datum:'2026-04-14'});
+ assert.deepEqual(u.paragrafer.map(p=>[p.paragraf,p.sida]),[['§ 30',2],['§ 31',3],['§ 32',4]],'förteckningen på sidan 1 är inte paragraferna');
+ const [p30,p31,p32]=u.paragrafer;
+ assert.equal(p30.rubrik,'Påhittad cykelbana mellan Provby och Testlunda','rubrik över två rader');
+ assert.equal(p30.diarienummer,'PN-2026-00011');
+ assert.equal(p30.beslut.ordalydelse,'Provnämnden godkänner en påhittad cykelbana.');
+ assert.deepEqual(p30.forslag.map(f=>[f.organ_namn,f.ordalydelse]),[[null,'En ledamot föreslår att ärendet återremitteras.']]);
+ assert.equal(p31.beslut.ordalydelse,'Kommunfullmäktige fastställer en påhittad taxa för 2027.','"Beslut – Förslag till kommunfullmäktige" är ett beslut');
+ assert.deepEqual(p31.forslag.map(f=>f.organ_namn),['Kommunfullmäktiges valberedning']);
+ assert.equal(p32.beslut,null,'informationspunkt utan beslut');
+ const allt=JSON.stringify(u.paragrafer);
+ assert.doesNotMatch(allt,/Transaktionsidentitet|digitalt signerat|Provnämnden Datum|Beslutsmotivering|Påhittad motivering/,'sidhuvud och andra avsnitt följer inte med');
+});
+await check('Stil B: förteckning med sidnummer, "§ N" ensamt och diarienummer sist i rubriken',()=>{
+ const u=utkast(readFileSync('tests/protokoll/pahittat-protokoll-b.txt','utf8'),{...meta,datum:'2026-05-05'});
+ assert.deepEqual(u.paragrafer.map(p=>[p.paragraf,p.rubrik,p.diarienummer,p.sida]),[['§ 40','Påhittad förskola i Provby','PN 2026/55',2],['§ 41','Påhittade meddelanden','PN 2026/7',3]]);
+ assert.equal(u.paragrafer[0].beslut.ordalydelse,'Provnämnden beslutar:\n\n1. Bygga en påhittad förskola.','beslutet slutar vid Beskrivning av ärendet');
+ assert.doesNotMatch(JSON.stringify(u.paragrafer),/Påhittade kommun|Provnämnden 2026-05-05|1 \(2\)|Sida \d av 3/);
+ assert.equal(u.paragrafer[1].beslut,null);
+});
+
 done();
