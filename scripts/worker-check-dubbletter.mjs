@@ -2,20 +2,11 @@
 // Prövar ärenden med flera händelser, kopplingar till ärenden med flera beslut
 // och en importlogg som inte är JSON. Inga nätverksanrop görs.
 import assert from 'node:assert/strict';
-import {DatabaseSync} from 'node:sqlite';
-import {readFileSync} from 'node:fs';
-import {execFileSync} from 'node:child_process';
-import {resolve} from 'node:path';
-import {pathToFileURL} from 'node:url';
+import {database,d1,loadWorker,viewer,count,section,suite} from './lib/prov.mjs';
 
-const {default:worker}=await import(pathToFileURL(resolve('dist/server/index.js')));
-const db=new DatabaseSync(':memory:');
-db.exec('PRAGMA foreign_keys=ON');
-db.exec(readFileSync('drizzle/0001_schema.sql','utf8'));
-const scb=execFileSync('python3',['scripts/scb.py'],{encoding:'utf8'}).trim();
-const insertArea=db.prepare('INSERT INTO omrade VALUES (?,?,?,?,?,?)');
-for(const area of JSON.parse(scb.slice(scb.indexOf('=')+1,-1)))insertArea.run(...area);
-const DB={prepare(sql){const stmt=db.prepare(sql);return {bind(...args){return {async all(){return {results:stmt.all(...args)}}}}}}};
+const worker=await loadWorker();
+const db=database();
+const DB=d1(db);
 
 const kommun=db.prepare("SELECT scb_kod FROM omrade WHERE niva='KOMMUN' AND slug='laholm'").get().scb_kod;
 const region=db.prepare("SELECT scb_kod FROM omrade WHERE niva='REGION' AND slug='halland'").get().scb_kod;
@@ -44,22 +35,8 @@ run("INSERT INTO beslut(id,handelse_id,text,justerat,villkor_ordagrant) VALUES (
 run("INSERT INTO belagg(id,dokument_id,sida,objekt_typ,objekt_id) VALUES ('bl-r','d-r',1,'BESLUT','b-hr')");
 run("INSERT INTO arende_koppling(id,arende_id,till_omrade_kod,belagg_id,beskrivning,till_arende_id,kommunens_beslut) VALUES ('kp','prov-r1',?,'bl-r','Syntetisk koppling','prov-a1','Godkänt')",kommun);
 
-async function view(path){
- const response=await worker.fetch(new Request('https://localhost'+path),{DB});
- return {status:response.status,body:await response.text()};
-}
-const count=(text,needle)=>text.split(needle).length-1;
-const section=(body,heading)=>{
- const start=body.indexOf('<h2>'+heading+'</h2>');
- assert.ok(start>=0,'Rubriken saknas: '+heading);
- const end=body.indexOf('</section>',start);
- return body.slice(start,end);
-};
-const failures=[];
-async function check(name,fn){
- try{await fn();console.log('OK',name)}
- catch(error){failures.push(name);console.log('FEL',name,'·',error.message.split('\n')[0])}
-}
+const view=viewer(worker,{DB});
+const {check,done}=suite('dubbletter och importlogg');
 
 await check('Ärendelistan visar varje ärende en gång, med senaste beslutet',async()=>{
  const {body}=await view('/kommun/laholm/arenden');
@@ -111,5 +88,4 @@ await check('Importlogg med missing visar de saknade dokumenten som förut',asyn
  assert.match(body,/Motion · PROV1 · Syntetiskt skäl/);
 });
 
-if(failures.length){console.log(failures.length+' av 8 prov misslyckades');process.exit(1)}
-console.log('OK: 8 av 8 prov för dubbletter och importlogg');
+done();
