@@ -159,6 +159,19 @@ await check('Stil D: kommunstyrelsens förslag, sekretessärende och text över 
  assert.match(p62.beslut.ordalydelse,/^Kommunstyrelsen beviljar ett påhittat bidrag\s+om 5 000 kronor\.$/);
  assert.doesNotMatch(JSON.stringify(u.paragrafer),/Påhittade kommunstyrelsen|\d\(3\)/);
 });
+await check('Stil E: "Beslut – för fastställande i …", separat justering, dnr utan "Dnr", lagrum sist i rubriken och sekretess enligt OSL',()=>{
+ const u=utkast(readFileSync('tests/protokoll/pahittat-protokoll-e.txt','utf8'),{...meta,datum:'2026-10-01'});
+ assert.deepEqual(u.paragrafer.map(p=>[p.paragraf,p.diarienummer,p.sida,p.hoppa_over]),[
+  ['§ 70','PN-2026-00201',1,false],['§ 71','PN-2026-00202',1,false],['§ 72','PN-2026-00203',2,true],
+  ['§ 73',null,3,true],['§ 74','PN-2026-00204',3,false]],'"§ punkt 2" sist i rubriken är inget sidnummer i en förteckning');
+ const [p70,p71,p72,p73]=u.paragrafer;
+ assert.equal(p70.rubrik,'Påhittad avgift 2027','rubriken "Beslut – för fastställande …" hör inte till ärendets rubrik');
+ assert.equal(p70.beslut.ordalydelse,'Provnämnden föreslår att kommunfullmäktige fastställer en påhittad avgift.');
+ assert.equal(p71.beslut,null);
+ assert.ok(p71.varningar.includes('Paragrafen är justerad i ett separat protokoll. Beslutet står där.'));
+ assert.match(p72.rubrik,/^Påhittad utredning/,'diarienumret är inte rubriken');
+ for(const p of [p72,p73])assert.match(p.varningar[0],/sekretess/);
+});
 await check('Text med kontrolltecken i stället för bokstäver stoppas',()=>{
  assert.throws(()=>utkast(readFileSync('tests/protokoll/kontrolltecken.txt','utf8'),meta),/kontrolltecken/);
 });

@@ -17,8 +17,9 @@ export const TEXTMETOD='Automatisk textutvinning ur PDF, inte granskad';
 // Ärenden som inte får ändras av importen.
 const SKYDDADE=[/KS0236/i];
 const RUBRIKER=/^(ärendebeskrivning|ärendet|sammanfattning|sammanfattning av ärendet|beskrivning av ärendet|motivering av beslut|beslutsmotivering|motivering|underlag för beslut|ekonomi|ansvarig|beslutsunderlag|underlag|yrkanden?|yrkande och propositionsordning|propositionsordning|beslutsgång|omröstning|reservation(er)?|protokollsanteckning(ar)?|jäv|expedieras( till)?|skickas till|beslutet skickas till|justerandes signatur|utdragsbestyrkande)\s*:?\s*$/i;
-// "Beslut – Förslag till kommunfullmäktige" är nämndens beslut att föreslå något.
-const BESLUT=/^(?:(.{2,60}?)s\s+)?beslut(?:\s*[–-]\s*förslag till [\wåäö ]{2,40})?\s*:?\s*$/i;
+// "Beslut – Förslag till kommunfullmäktige" och "Beslut – för fastställande i kommunfullmäktige"
+// är nämndens beslut att föreslå något.
+const BESLUT=/^(?:(.{2,60}?)s\s+)?beslut(?:\s*[–-]\s*(?:förslag till|för fastställande i) [\wåäö ]{2,40})?\s*:?\s*$/i;
 // "Arbetsutskottets förslag till beslut", "Valberedningens förslag", "Förslag till beslut på sammanträdet".
 const FORSLAG=/^(?:(.{2,60}?)s\s+)?förslag(?: till beslut)?(?: på sammanträdet)?\s*:?\s*$/i;
 // Sidfötter och sidhuvuden som inte hör till texten, till exempel "Sida 2 av 5" och "3 (12)".
@@ -81,7 +82,8 @@ export function utkast(text,meta){
  const forteckning=(s,j)=>{const slut=starter[j+1]?.k??rader.length;const del=[s.rest,...rader.slice(s.k+1,slut).map(r=>ren(r.text))].filter(Boolean);
   // Sidnumret står på paragrafraden eller raden efter. En kort paragraf med sekretess kan
   // annars se ut som en förteckning, till exempel "Sekretess enligt 26 kap. 1 §" och ett nummer.
-  return del.length<=5&&del.slice(0,2).some((l,q)=>/\.{4,}/.test(l)||/\s\d{1,3}(\s*-\s*\d{1,3})?$/.test(l)&&!/^§/.test(del[q+1]||''))};
+  // Ett lagrum sist i rubriken, som "enligt 2 kap 7 § punkt 1 och 2", är inget sidnummer.
+  return del.length<=5&&del.slice(0,2).some((l,q)=>/\.{4,}/.test(l)||/\s\d{1,3}(\s*-\s*\d{1,3})?$/.test(l)&&!/(?:§|kap\.?|punkt|p\.|st\.?|stycket)\s+\d{1,3}(?:\s*(?:och|,|-|–)\s*\d{1,3})*$/i.test(l)&&!/^§/.test(del[q+1]||''))};
  // Välj den följd av paragrafrader i stigande nummerordning som täcker mest text och, vid
  // lika mycket, har flest paragrafer. Förteckningen har nästan ingen text under varje rad,
  // och en hänvisning som "§ 97." i löptexten tar bara text från paragrafen den står i.
@@ -99,6 +101,8 @@ export function utkast(text,meta){
   let dnr=null,rubrik=s.rest;
   const iRad=rubrik.match(DNR);
   if(iRad){dnr=iRad[1];rubrik=ren(rubrik.replace(iRad[0],''))}
+  // "§ 72 PN-2026-00203": diarienumret står ensamt på paragrafraden, utan "Dnr".
+  else if(new RegExp('^'+NUMMER+'$').test(rubrik)){dnr=rubrik;rubrik=''}
   if(!rubrik){
    // Rubriken är de första raderna med text, fram till en avsnittsrubrik eller tom rad.
    const delar=[];
@@ -126,6 +130,7 @@ export function utkast(text,meta){
   }
   const beslutsdelar=avsnitt.filter(s=>s.typ==='beslut'&&stycke(s.rader));
   if(!beslutsdelar.length)v.push('Inget avsnitt med rubriken Beslut hittades.');
+  if(/omedelbart justerad,? se separat protokoll|omedelbar justering,? se separat protokoll/i.test(helText))v.push('Paragrafen är justerad i ett separat protokoll. Beslutet står där.');
   if(beslutsdelar.length>1)v.push('Flera avsnitt med rubriken Beslut: bara det första är med. Kontrollera mot protokollet.');
   const forslag=avsnitt.filter(s=>s.typ==='forslag'&&stycke(s.rader)).map(s=>{
    if(!s.organ)v.push('Förslag utan angivet organ på PDF-sidan '+s.sida+': ange vem som lade det.');
@@ -133,7 +138,7 @@ export function utkast(text,meta){
   });
   const beslut=beslutsdelar[0];
   // Ärenden om enskilda med sekretess ska aldrig läggas in. De markeras för att hoppas över.
-  const sekretess=/\bsekretess enligt\b|^sekretessärende/im.test((x.rubrik||'')+'\n'+helText);
+  const sekretess=/\bsekretess enligt\b|^sekretessärende|begränsningar som följer av offentlighets- och sekretesslagen/im.test((x.rubrik||'')+'\n'+helText);
   if(sekretess)v.unshift('Paragrafen omfattas av sekretess och hoppas över. Lägg inte in den.');
   return {paragraf:'§ '+x.nummer,rubrik:x.rubrik,diarienummer:dnr,sida:x.sida,
    arende_id:null,nytt_arende:null,hoppa_over:sekretess,

@@ -43,6 +43,7 @@ Arkivet är offentligt. Lägg aldrig riktiga protokoll, utkast eller SQL-filer h
 - En paragraf med sekretess, till exempel ett ärende om en enskild, får `hoppa_over: true` och en varning. Den blir aldrig ett ärende.
 - Saknar PDF-filen teckentabell blir texten kontrolltecken. Då stoppar verktyget, precis som för en inskannad fil.
 - I ett kommunstyrelseprotokoll står ärenden till fullmäktige ofta som "Kommunstyrelsens förslag till beslut". De blir förslag och får varningen att inget beslut hittades. Den som går igenom utkastet avgör hur de ska föras in.
+- En paragraf som är "omedelbart justerad, se separat protokoll" har inget beslut i det här protokollet. Den får en varning om att beslutet står i det andra protokollet.
 - Tryckta sidnummer läses inte ut. PDF-sidnumret används.
 - Bilagor, närvaro, omröstningar och reservationer läses inte in.
 - D1 kör inte filen som en transaktion. Avbryts körningen halvvägs finns de första raderna kvar. Kontrollera och ta bort dem, eller kör om efter rättning.
@@ -57,6 +58,14 @@ Verktyget provades 2026-12-18 på tio offentliga protokoll från kommunstyrelse 
 
 Ett andra prov gjordes samma dag på elva protokoll från Laholm, Hylte och Halmstad: fullmäktige, kommunstyrelse och fyra nämnder. Före rättningarna hittades till exempel inga diarienummer i Hylte och bara en paragraf i två av Laholms protokoll. Efter rättningarna hittades alla paragrafer och alla diarienummer utom i ärenden med sekretess. Ett protokoll var inskannat och ett saknade teckentabell. Båda stoppades.
 
-Region Hallands mötessida avvisar automatiska förfrågningar och provades inte. Spärren ska respekteras. Varbergs protokoll ligger bakom en sida som kräver JavaScript och provades inte heller.
+Region Hallands mötessida avvisar automatiska förfrågningar och provades inte. Spärren ska respekteras.
+
+Ett tredje prov gjordes samma dag på 18 protokoll från Varberg, Kungsbacka och Falkenberg: fullmäktige, kommunstyrelse och nio nämnder. Varbergs protokoll lästes ut via en vanlig webbläsare, eftersom sidan kräver JavaScript. Före rättningarna fanns fyra fel:
+- rubriken "Beslut – för fastställande i kommunfullmäktige" kändes inte igen;
+- sekretess som anges med "de begränsningar som följer av offentlighets- och sekretesslagen" upptäcktes inte;
+- en rubrik som slutar med ett lagrum, som "§ punkt 2", togs för en rad i innehållsförteckningen, så paragrafen försvann;
+- ett diarienummer utan "Dnr" på paragrafraden blev rubrik.
+
+Efter rättningarna hittades alla paragrafer som finns i de publicerade filerna, och alla diarienummer utom i ärenden med sekretess. Ingen av 345 texter innehöll sidhuvud eller ett annat avsnitt.
 
 Provet `scripts/protokoll-check.mjs` kör hela kedjan med det påhittade protokollet i `tests/protokoll/`.
