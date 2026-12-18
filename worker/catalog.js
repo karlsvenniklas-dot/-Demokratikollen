@@ -66,38 +66,50 @@ async function searchPage(db,params) {
  const values=Object.fromEntries(keys.map(k=>[k,(params.get(k)||'').slice(0,160)]));
  const term=(params.get('q')||'').trim().normalize('NFC').slice(0,160);
  const tokens=[...new Set(words(term))];
- const [cases,proposals,docs,areas,fts]=await Promise.all([
-  query(db,caseSelect),
-  query(db,proposalSelect),
-  query(db,nationalSelect),
+ const invalidDate=values.fran&&values.till&&values.till<values.fran;
+ const active=keys.filter(k=>values[k]);
+ // Filtren körs i SQL, så att bara poster som kan bli träffar hämtas. Sökord och rangordning
+ // körs som förut nedan. En posttyp som saknar ett aktivt filterfält kan inte bli träff.
+ const columns={omrade:'omrade_kod',processtatus:'process',fran:'datum',till:'datum'};
+ const filtered=(select,fields)=>{
+  if(invalidDate||term&&!tokens.length||active.some(k=>!fields.includes(k)))return [];
+  if(!active.length)return query(db,select);
+  const where=active.map(k=>'r.'+(columns[k]||k)+(k==='fran'?'>=?':k==='till'?'<=?':'=?'));
+  return query(db,'SELECT * FROM ('+select+') r WHERE '+where.join(' AND '),...active.map(k=>values[k]));
+ };
+ // Valen i filterlistorna och datumintervallet gäller hela materialet, oberoende av filtren.
+ const facets=`SELECT organ,doktyp,process,min(nullif(datum,'')) AS fran,max(nullif(datum,'')) AS till FROM (
+  SELECT organ,doktyp,process,datum FROM (${caseSelect}) UNION ALL
+  SELECT organ,doktyp,process,datum FROM (${proposalSelect}) UNION ALL
+  SELECT NULL,doktyp,NULL,datum FROM (${nationalSelect})) GROUP BY organ,doktyp,process`;
+ const caseFields=keys,docFields=['niva','fran','till','doktyp','granskningsstatus'];
+ const [cases,proposals,docs,facetRows,areas,fts]=await Promise.all([
+  filtered(caseSelect,caseFields),
+  filtered(proposalSelect,caseFields),
+  filtered(nationalSelect,docFields),
+  query(db,facets),
   query(db,"SELECT * FROM omrade WHERE aktiv=1 ORDER BY namn"),
   tokens.length&&tokens.length<=20?query(db,'SELECT handelse_id FROM sok_index WHERE sok_index MATCH ? ORDER BY bm25(sok_index,5,1,1,1)',tokens.map(t=>'"'+t+'"*').join(' AND ')):[]
  ]);
  const ranks=new Map(fts.map((r,i)=>[r.handelse_id,i]));
  const areasByCode=new Map(areas.map(r=>[r.scb_kod,areaName(r)]));
  const all=[...cases,...proposals.map(withProposalSource),...docs];
- const dates=all.map(r=>r.datum).filter(Boolean).sort();
+ const facet=k=>facetRows.map(r=>r[k]);
+ const dates=[...facet('fran'),...facet('till')].filter(Boolean).sort();
  const options=(set)=>[...new Set(set.filter(Boolean))].sort((a,b)=>a.localeCompare(b,'sv')).map(s=>[s,s]);
  const labels={
   niva:['Nivå',Object.entries(levels)],
   omrade:['Område',Array.from(areasByCode)],
-  organ:['Organ',options(all.map(x=>x.organ))],
-  doktyp:['Dokumenttyp',options(all.map(x=>x.doktyp)).map(([k])=>[k,({PROTOKOLL:'Protokoll',TJÄNSTESKRIVELSE:'Tjänsteskrivelse'})[k]||k])],
-  processtatus:['Processtatus',options([...all.map(x=>x.process),'Preliminärt beslut','Under beredning'])],
+  organ:['Organ',options(facet('organ'))],
+  doktyp:['Dokumenttyp',options(facet('doktyp')).map(([k])=>[k,({PROTOKOLL:'Protokoll',TJÄNSTESKRIVELSE:'Tjänsteskrivelse'})[k]||k])],
+  processtatus:['Processtatus',options([...facet('process'),'Preliminärt beslut','Under beredning'])],
   granskningsstatus:['Granskningsstatus',[['OGRANSKAD','Ogranskad'],['VERIFIERAD','Verifierad']]]
  };
  const select=k=>{
   const [label,choices]=labels[k];
   return `<label>${label}<select name="${k}"><option value="">Alla</option>${choices.map(([val,s])=>`<option value="${esc(val)}"${val===values[k]?' selected':''}>${esc(s)}</option>`).join('')}</select></label>`;
  };
- const mapping={omrade:'omrade_kod',processtatus:'process'};
- const invalidDate=values.fran&&values.till&&values.till<values.fran;
- const active=keys.filter(k=>values[k]);
- const results=(invalidDate||term&&!tokens.length?[]:all).filter(r=>active.every(k=>{
-   if(k==='fran')return r.datum&&r.datum>=values.fran;
-   if(k==='till')return r.datum&&r.datum<=values.till;
-   return values[k]===r[mapping[k]||k];
- })).map(r=>matchRecord(r,tokens,fold(term),ranks.get(r.handelse_id),areasByCode.get(r.omrade_kod))).filter(Boolean);
+ const results=all.map(r=>matchRecord(r,tokens,fold(term),ranks.get(r.handelse_id),areasByCode.get(r.omrade_kod))).filter(Boolean);
  const sort=['aldst','senast'].includes(params.get('sort'))?params.get('sort'):'relevans';
  results.sort((a,b)=>sort==='aldst'?newest(b,a):sort==='senast'?newest(a,b):b.score-a.score||newest(a,b));
  const pageSize=12,pages=Math.max(1,Math.ceil(results.length/pageSize));

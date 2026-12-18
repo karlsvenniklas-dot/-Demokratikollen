@@ -53,4 +53,17 @@ await check('En flik hämtar bara det den visar',async()=>{
  assert.match(overview.body,/Provkälla/);
 });
 
+await check('Sökfilter i SQL: rätt träffar, och filterlistorna gäller hela materialet',async()=>{
+ const hits=body=>Number(body.match(/<h2>(\d+) träff/)[1]);
+ const organ=await view('/sok?organ='+encodeURIComponent('Provnämnden'));
+ assert.equal(hits(organ.body),1,'organfilter');
+ const stat=await view('/sok?niva=STAT');
+ assert.equal(hits(stat.body),0,'inga nationella dokument');
+ assert.match(stat.body,/<option value="Provnämnden">/,'organlistan ska finnas kvar när filtret inte ger träffar');
+ assert.match(stat.body,/från 10 jan\. 2026 till 10 jan\. 2026/,'datumintervallet gäller hela materialet');
+ assert.equal(hits((await view('/sok?fran=2026-01-11')).body),0,'datum efter');
+ assert.equal(hits((await view('/sok?till=2026-01-10&processtatus='+encodeURIComponent('Justerat beslut'))).body),1,'datum och processtatus');
+ assert.equal(hits((await view('/sok?fran=2026-02-01&till=2026-01-01')).body),0,'omvänt intervall');
+});
+
 done();
