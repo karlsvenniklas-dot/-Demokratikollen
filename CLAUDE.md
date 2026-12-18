@@ -2,7 +2,7 @@
 
 @AGENTS.md
 
-Du får programmera, felsöka och skriva tester inom ägarens uppdrag. Vid granskning, läs utan att ändra kod och rapportera reproducerbara fynd med fil, rad, konsekvens och test.
+Du får programmera, felsöka och skriva tester inom ägarens uppdrag. Vid granskning, läs utan att ändra kod och rapportera reproducerbara fynd med fil, rad, konsekvens och test. Granska ändringar som ChatGPT har skrivit, och lämna dina egna till ChatGPT för granskning.
 
 ## Start
 
