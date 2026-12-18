@@ -21,7 +21,8 @@ function clean(value){
  if(!Array.isArray(value)||value.length>500)throw Error();
  const unique=new Map();
  for(const x of value){
-  if(!x||typeof x.id!=='string'||!/^[a-z0-9-]{1,120}$/i.test(x.id)||typeof x.label!=='string'||!x.label.trim()||x.label.length>1000)throw Error();
+  // Id får innehålla alla tecken utom styrtecken, så att ärenden med å, ä och ö kan bevakas.
+  if(!x||typeof x.id!=='string'||!x.id.trim()||!/^[^\p{Cc}]{1,120}$/u.test(x.id)||typeof x.label!=='string'||!x.label.trim()||x.label.length>1000)throw Error();
   const entry={id:x.id,label:x.label,kind:x.kind==='doc'?'doc':'case',group:typeof x.group==='string'?x.group.trim().slice(0,60):''};
   unique.set(entry.id,entry);
  }
