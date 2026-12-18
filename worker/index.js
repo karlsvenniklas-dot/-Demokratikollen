@@ -271,12 +271,17 @@ async function route(request,env) {
      query(db,"SELECT * FROM hamtning WHERE kalla_id='riksdagen' AND id LIKE 'rd-import-%' ORDER BY tid DESC LIMIT 1")
    ]);
    const last=runs[0];
-   const omitted=last ? JSON.parse(last.detalj).missing : [];
+   // Importloggen ska vara JSON med listan missing. Annat visas som det står i stället för att ge serverfel.
+   let omitted=[],rawDetail='';
+   if(last){
+     try { const parsed=JSON.parse(last.detalj); if(Array.isArray(parsed?.missing)) omitted=parsed.missing; }
+     catch { rawDetail=last.detalj??''; }
+   }
    const cards=documents.map(d=>documentCard(d)).join('');
    return shell('Regeringskollen',heading('Stat','Regeringskollen','Nationella dokument från Riksdagens öppna data.')+
      `<section id="dokument"><h2>Nationella dokument</h2><p>De första sex dokumenten är ett tekniskt piloturval. Urvalet ger ingen representativ bild av riksdagens eller regeringens arbete.</p><p>Manuell import av högst två propositioner eller skrivelser, två betänkanden och två motioner per körning.</p>
      <div class="tools">${startLink('/sok?niva=STAT','Sök bland dokumenten','search')}</div><details class="manual"><summary>Manuell import</summary><form action="/api/riksdagsimport" method="post"><button>Hämta dokument från Riksdagen</button></form></details>
-     ${last?`<p class="meta">Senaste import: ${date(last.tid)} · ${last.resultat==='OK'?'Genomförd':last.resultat==='DELVIS'?'Delvis genomförd':'Misslyckad'}</p>`:''}
+     ${last?`<p class="meta">Senaste import: ${date(last.tid)} · ${last.resultat==='OK'?'Genomförd':last.resultat==='DELVIS'?'Delvis genomförd':'Misslyckad'}${rawDetail?' · '+esc(rawDetail):''}</p>`:''}
      ${omitted.length?`<div class="empty"><strong>${missing}</strong><ul>${omitted.map(item=>`<li>${esc([item.label,item.designation||item.id,item.reason].filter(Boolean).join(' · '))}</li>`).join('')}</ul></div>`:''}
      ${cards||box(noData,'Nationella dokument har ännu inte lagts in.')}</section>`+
      '<section><h2>Offentliga källor</h2>'+sourceList(sources)+'</section>',path);
