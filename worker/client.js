@@ -21,7 +21,8 @@ function clean(value){
  if(!Array.isArray(value)||value.length>500)throw Error();
  const unique=new Map();
  for(const x of value){
-  if(!x||typeof x.id!=='string'||!/^[a-z0-9-]{1,120}$/i.test(x.id)||typeof x.label!=='string'||!x.label.trim()||x.label.length>1000)throw Error();
+  // Id får innehålla alla tecken utom styrtecken, så att ärenden med å, ä och ö kan bevakas.
+  if(!x||typeof x.id!=='string'||!x.id.trim()||!/^[^\p{Cc}]{1,120}$/u.test(x.id)||typeof x.label!=='string'||!x.label.trim()||x.label.length>1000)throw Error();
   const entry={id:x.id,label:x.label,kind:x.kind==='doc'?'doc':'case',group:typeof x.group==='string'?x.group.trim().slice(0,60):''};
   unique.set(entry.id,entry);
  }
@@ -209,14 +210,24 @@ window.addEventListener('pageshow',e=>{if(e.persisted)document.querySelectorAll(
 document.querySelectorAll('form[method="post"] button').forEach(b=>b.dataset.original=b.textContent);
 if(get('[data-journal]')){
  const form=get('[data-audit]'),queue=get('[data-queue]'),prefix='demokratikollen-journal-v1:';
+ // En post som inte går att läsa hoppas över, så att resten av journalen fortfarande visas.
+ let skipped=0;
  function read(){
   const rows=[];
+  skipped=0;
   for(let i=0;i<localStorage.length;i++){
    const k=localStorage.key(i);
-   if(k?.startsWith(prefix))rows.push(JSON.parse(localStorage.getItem(k)));
+   if(!k?.startsWith(prefix))continue;
+   try{
+    const row=JSON.parse(localStorage.getItem(k));
+    if(!row||typeof row!=='object'||typeof row.id!=='string'||typeof row.time!=='string'||typeof row.outcome!=='string')throw Error();
+    rows.push(row);
+   }catch{skipped++}
   }
   return rows.sort((a,b)=>b.time.localeCompare(a.time));
  }
+ let warned=false;
+ const warnSkipped=(always=false)=>{if(skipped&&(always||!warned)){warned=true;tell(skipped===1?'En post i journalen kunde inte läsas och visas inte.':skipped+' poster i journalen kunde inte läsas och visas inte.')}};
  function show(){
   try{
    const rows=read();
@@ -241,6 +252,7 @@ if(get('[data-journal]')){
      panel.append(details);
     }
    }
+   warnSkipped();
   }catch{tell('Kunde inte läsa den lokala journalen.')}
  }
  form?.addEventListener('submit',e=>{
@@ -258,8 +270,9 @@ if(get('[data-journal]')){
  get('[data-journal]').onclick=()=>{
   try{
    const rows=read();
-   if(!rows.length)return tell('Journalen är tom.');
+   if(!rows.length)return tell(skipped?'Journalen har inga läsbara poster.':'Journalen är tom.');
    downloadFile('demokratikollen-journal.json',JSON.stringify(rows,null,2),'application/json');
+   warnSkipped(true);
   }catch{tell('Journalen kunde inte exporteras.')}
  };
  queue?.addEventListener('input',show);

@@ -1,21 +1,8 @@
 import assert from 'node:assert/strict';
-import {DatabaseSync} from 'node:sqlite';
-import {readFileSync,readdirSync} from 'node:fs';
-import {execFileSync} from 'node:child_process';
-import {resolve} from 'node:path';
-import {pathToFileURL} from 'node:url';
-const db=new DatabaseSync(':memory:');
-const {default:worker}=await import(pathToFileURL(resolve('dist/server/index.js')));
-db.exec('PRAGMA foreign_keys=ON');
-for(const file of readdirSync('drizzle').filter(f=>f.endsWith('.sql')).sort()){
- db.exec(readFileSync('drizzle/'+file,'utf8'));
- if(file.startsWith('0001')){
-  const scb=execFileSync('python3',['scripts/scb.py'],{encoding:'utf8'}).trim();
-  const insert=db.prepare('INSERT INTO omrade VALUES (?,?,?,?,?,?)');
-  for(const area of JSON.parse(scb.slice(scb.indexOf('=')+1,-1)))insert.run(...area);
- }
-}
-const DB={prepare(sql){const stmt=db.prepare(sql);return {bind(...args){return {async all(){return {results:stmt.all(...args)}}}}}}};
+import {database,d1,loadWorker} from './lib/prov.mjs';
+const db=database();
+const worker=await loadWorker();
+const DB=d1(db);
 // Read-only handler tests. Run after build.
 
 db.exec('PRAGMA query_only=ON');

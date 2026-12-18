@@ -36,7 +36,7 @@ function documentCard(d,terms=[],mini=false){
  ${startLink(d.url_original,'Öppna dokumentet hos Riksdagen','document')} ${mini?'':auditLink(d.id)}</article>`;
 }
 function caseCard(row,terms=[],snippet=''){
- const href='/arende/'+row.id+(row.proposal?'#forslag':'');
+ const href=casePath(row.id)+(row.proposal?'#forslag':'');
  return `<article class="row record">
  <div class="record-top">${levelTag(row)}<span>${highlight(row.diarienummer||missing,terms)}</span>${watch(row.id,row.rubrik,true)}</div>
  <h3><a href="${esc(href)}">${highlight(row.rubrik,terms)}</a></h3>
@@ -107,7 +107,7 @@ async function correctionPage(db,params){
  const reference=row?[row.rubrik,row.diarienummer,row.organ,row.datum,row.paragraf,pageLabel(row),pageLink(row)].join('\n'):'';
  return heading('Källkontroll','Rättelser','Skriv en rättelsenotering och ladda ner den för egen granskning.')+
  `<section class="row"><h2>Rättelsenotering</h2>
- ${row?`<h3>${link('/arende/'+row.id,row.rubrik)}</h3><p>${esc(row.diarienummer)} · ${esc(row.paragraf)}</p>${evidenceLink(row)}`:''}
+ ${row?`<h3>${link(casePath(row.id),row.rubrik)}</h3><p>${esc(row.diarienummer)} · ${esc(row.paragraf)}</p>${evidenceLink(row)}`:''}
  <p>Anteckningen skickas inte någonstans. Den ändrar inga uppgifter eller statusar i Demokratikollen.</p>
  <div class="notes"><label>Ärende och källhänvisning<textarea id="reference" rows="6" maxlength="3000">${esc(reference)}</textarea></label>
  <label>Vad behöver kontrolleras?<textarea id="correction" rows="5" maxlength="4000"></textarea></label>
@@ -121,7 +121,7 @@ async function reviewSheet(db,id,origin){
  const proposals=await query(db,proposalSelect+' WHERE a.id=? ORDER BY d.datum,f.id',id);
  const notes=await query(db,'SELECT j.*,d.url_original FROM protokolljustering j JOIN dokument d ON d.id=j.dokument_id WHERE d.mote_id=? ORDER BY j.pdf_sida',r.mote_id);
  const lines=['DEMOKRATIKOLLEN · GRANSKNINGSBLAD',r.rubrik,r.diarienummer||missing,
-  origin+'/arende/'+encodeURIComponent(id),'Granskningsstatus i sajten · '+r.granskningsstatus,
+  origin+casePath(id),'Granskningsstatus i sajten · '+r.granskningsstatus,
   '', 'Jämför varje uppgift med källan. Tomt utfall betyder att granskning återstår.',
   'Bladet sparas hos dig och ändrar inga uppgifter på sajten.','Granskare __________________   Datum __________________'];
  function item(title,text,source){
@@ -184,7 +184,7 @@ async function auditPage(db,id){
  }
  return {title:'Granska · '+number,body:crumbs([['/granska','Granskningscentral']])+
  heading(levels[r.niva]+' · '+number,title)+reviewLabel(r.granskningsstatus)+
- `<div class="tools">${link(r.extern_id?nationalUrl(r):'/arende/'+id,'Visa hela posten')}${exportBtn}</div>
+ `<div class="tools">${link(r.extern_id?nationalUrl(r):casePath(id),'Visa hela posten')}${exportBtn}</div>
  <div class="audit-grid"><section data-sources><h2>Jämför med originalet</h2>${content}</section>
  <aside class="side"><h2>Min bedömning</h2>${intro}
  <form class="notes" data-audit="${esc(id)}" data-number="${esc(number)}">
