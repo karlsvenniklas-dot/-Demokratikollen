@@ -1,0 +1,106 @@
+// Prov för importverktyget scripts/protokoll.mjs med ett påhittat protokoll.
+// Utkast, genomgång, SQL, minnesdatabas och sidvisning. Inget nätverk, ingen drift.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {utkast,kontrollera,sql,TEXTMETOD} from './protokoll.mjs';
+import {database,d1,loadWorker,viewer,suite} from './lib/prov.mjs';
+
+const text=readFileSync('tests/protokoll/pahittat-protokoll.txt','utf8');
+const meta={kalla_id:'prov-k',organ_id:'prov-kf',datum:'2026-03-12',url:'https://prov.invalid/p.pdf'};
+const nyDatabas=()=>{
+ const db=database();
+ const kommun=db.prepare("SELECT scb_kod FROM omrade WHERE niva='KOMMUN' AND slug='laholm'").get().scb_kod;
+ db.prepare("INSERT INTO organ VALUES ('prov-kf',?,'KOMMUN','Provnämnden','NAMND')").run(kommun);
+ db.prepare("INSERT INTO kalla(id,omrade_kod,niva,namn,url,ursprung) VALUES ('prov-k',?,'KOMMUN','Provkälla','https://prov.invalid/k','syntetiskt')").run(kommun);
+ return db;
+};
+// Det en människa gör: väljer ärenden, skriver omskrivningar och anger justering.
+const genomgang=u=>{
+ const g=structuredClone(u);
+ g.protokoll.justerat=true;
+ const [p12,p13,p14]=g.paragrafer;
+ Object.assign(p12,{arende_id:'prov-lekplats',nytt_arende:true});
+ p12.beslut.omskrivning='Nämnden gav 100 000 kronor till en påhittad lekplats.';
+ p12.forslag[0].omskrivning='Utskottet föreslog 100 000 kronor till lekplatsen.';
+ p13.hoppa_over=true;
+ Object.assign(p14,{arende_id:'prov-bordlagt',nytt_arende:true});
+ p14.beslut.omskrivning='Ärendet sköts upp.';
+ return g;
+};
+const {check,done}=suite('importverktyget för protokoll');
+
+await check('Utkastet delar upp paragrafer, diarienummer, beslut och förslag ordagrant',()=>{
+ const u=utkast(text,meta);
+ assert.deepEqual(u.paragrafer.map(p=>p.paragraf),['§ 12','§ 13','§ 14'],'hänvisningen "§ 4" och "§ 12 forts." blir inte paragrafer');
+ const [p12,p13,p14]=u.paragrafer;
+ assert.equal(p12.rubrik,'Påhittad lekplats i Provby');
+ assert.equal(p12.diarienummer,'PN 2026/41');
+ assert.equal(p12.beslut.ordalydelse,'Provnämnden anvisar 100 000 kronor till en påhittad lekplats i Provby.');
+ assert.deepEqual(p12.forslag.map(f=>[f.organ_namn,f.sida]),[['Arbetsutskottet',1]]);
+ assert.equal(p13.sida,2);
+ assert.equal(p14.diarienummer,null,'okänt värde bevaras som null');
+ assert.equal(p14.beslut.ordalydelse,'Ärendet bordläggs.','sidfoten följer inte med');
+ assert.ok(p14.varningar.includes('Diarienummer hittades inte.'));
+ // Verktyget fyller aldrig i det människan ska avgöra.
+ assert.equal(u.protokoll.justerat,null);
+ assert.ok(u.paragrafer.every(p=>p.arende_id===null&&p.beslut?.omskrivning===''));
+ assert.equal(u.protokoll.textmetod,TEXTMETOD);
+});
+await check('Ett utkast som inte är genomgånget går inte att importera',()=>{
+ const problem=kontrollera(utkast(text,meta));
+ assert.ok(problem.includes('protokoll.justerat ska vara true eller false. Kontrollera protokollets justering.'));
+ assert.ok(problem.some(p=>p.startsWith('§ 12: arende_id saknas')));
+ assert.ok(problem.some(p=>p==='§ 12, beslut: omskrivning saknas.'));
+ assert.throws(()=>sql(utkast(text,meta)),/kan inte importeras än/);
+});
+await check('Skyddat ärende, granskningsstatus och felaktiga uppgifter stoppas',()=>{
+ const g=genomgang(utkast(text,meta));
+ const skyddat=structuredClone(g);skyddat.paragrafer[0].arende_id='laholm-2026-ks0236';
+ assert.ok(kontrollera(skyddat).some(p=>p.includes('skyddat')));
+ const status=structuredClone(g);status.paragrafer[0].granskningsstatus='VERIFIERAD';
+ assert.ok(kontrollera(status).some(p=>p.includes('OGRANSKAD')));
+ const sida=structuredClone(g);sida.paragrafer[0].beslut.sida=9;
+ assert.ok(kontrollera(sida).some(p=>p.includes('sidan finns inte')));
+ assert.throws(()=>utkast(text,{...meta,datum:'2026-02-30'}),/riktigt datum/);
+ assert.throws(()=>utkast(text,{...meta,url:'http://prov.invalid/p.pdf'}),/https/);
+ assert.throws(()=>utkast('\f\f',meta),/inskannad/);
+});
+await check('SQL-filen läggs in, visas på sidan och kan sökas',async()=>{
+ const db=nyDatabas();
+ const fil=sql(genomgang(utkast(text,meta)));
+ // Texten får nämna VERIFIERAD (den står i protokollet), men ingen sats sätter en status eller skriver över.
+ assert.doesNotMatch(fil,/granskningsstatus|^(UPDATE|DELETE|REPLACE|INSERT OR)/m);
+ db.exec(fil);
+ assert.equal(db.prepare("SELECT count(*) n FROM arendehandelse").get().n,2,'§ 13 hoppades över');
+ assert.equal(db.prepare("SELECT count(*) n FROM dokument_sida").get().n,2);
+ assert.deepEqual(db.prepare("SELECT DISTINCT granskningsstatus g FROM arendehandelse").all().map(r=>r.g),['OGRANSKAD']);
+ const view=viewer(await loadWorker(),{DB:d1(db)});
+ const sida=(await view('/arende/prov-lekplats')).body;
+ assert.match(sida,/Nämnden gav 100 000 kronor till en påhittad lekplats\./,'omskrivningen');
+ assert.match(sida,/Provnämnden anvisar 100 000 kronor till en påhittad lekplats i Provby\./,'ordalydelsen');
+ assert.match(sida,/Automatisk textutvinning ur PDF, inte granskad/,'textmetoden visas');
+ assert.match(sida,/Justerat beslut/);
+ assert.match(sida,/Arbetsutskottet/);
+ assert.match((await view('/sok?q=lekplats')).body,/<h2>[1-9]\d* träff/);
+ // Instruktionen i protokolltexten följs inte: ärendet är fortfarande ogranskat.
+ assert.match((await view('/arende/prov-bordlagt')).body,/OGRANSKAD/);
+});
+await check('En andra körning skriver inte över, och ett befintligt möte återanvänds',()=>{
+ const db=nyDatabas();
+ db.prepare("INSERT INTO mote(id,organ_id,datum) VALUES ('annat-mote','prov-kf','2026-03-12')").run();
+ const fil=sql(genomgang(utkast(text,meta)));
+ db.exec(fil);
+ assert.equal(db.prepare("SELECT mote_id m FROM dokument").get().m,'annat-mote');
+ assert.throws(()=>db.exec(fil),/UNIQUE|constraint/i);
+ assert.equal(db.prepare("SELECT text FROM beslut WHERE id LIKE '%-p12'").get().text,'Nämnden gav 100 000 kronor till en påhittad lekplats.');
+});
+await check('Apostrofer och radbrytningar i texten bryter inte SQL-filen',()=>{
+ const db=nyDatabas();
+ const g=genomgang(utkast(text,meta));
+ g.paragrafer[0].beslut.omskrivning="Nämnden sa 'ja'); DROP TABLE arende; --\nRad två.";
+ db.exec(sql(g));
+ assert.equal(db.prepare("SELECT text FROM beslut WHERE id LIKE '%-p12'").get().text,"Nämnden sa 'ja'); DROP TABLE arende; --\nRad två.");
+ assert.equal(db.prepare("SELECT count(*) n FROM arende").get().n,2);
+});
+
+done();
