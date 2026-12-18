@@ -26,7 +26,7 @@ const SIDFOT=/^\s*(?:sida\s+)?\d{1,3}\s*(?:\(\s*\d{1,3}\s*\)|av\s+\d{1,3})\s*$|^
 const PARAGRAF=/^\s*§\s*(\d{1,4})\b[\s.:–-]*(.*)$/;
 const NUMMER='[A-ZÅÄÖ]{0,8}[\\s-]?\\d{4}[/.:-]\\d{1,6}(?:[./:-]\\d{1,6})*';
 const DNR=new RegExp('\\b(?:dnr|diarienummer|diarienr|ärendenummer)\\.?\\s*:?\\s*('+NUMMER+')','i');
-// Diarienummer sist i rubriken, som "Delårsrapport 2026, KS 2026/101".
+// Diarienummer sist i rubriken, som "Påhittad förskola, PN 2026/55".
 const DNR_I_RUBRIK=/,\s*([A-ZÅÄÖ]{1,8}[\s-]\d{4}[/-]\d{1,6})\s*$/;
 const arRubrik=t=>BESLUT.test(t)||FORSLAG.test(t)||RUBRIKER.test(t);
 
