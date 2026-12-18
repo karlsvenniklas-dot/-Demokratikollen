@@ -6,7 +6,7 @@ Arkivet är offentligt. Lägg aldrig riktiga protokoll, utkast eller SQL-filer h
 
 ## Steg
 
-1. **Text ur PDF-filen.** Använd till exempel `pdftotext -layout protokoll.pdf protokoll.txt` (Poppler). Sidorna skiljs åt med sidbrytning. Är PDF-filen inskannad finns ingen text, och verktyget stoppar. Text från textigenkänning måste granskas för sig.
+1. **Text ur PDF-filen.** Använd till exempel `pdftotext -layout protokoll.pdf protokoll.txt` (Poppler). Sidorna skiljs åt med sidbrytning. Utan Poppler går Python-paketet pypdf också: sidornas text sammanfogad med `\f`. Är PDF-filen inskannad finns ingen text, och verktyget stoppar. Text från textigenkänning måste granskas för sig.
 
 2. **Utkast.**
 
@@ -37,9 +37,21 @@ Arkivet är offentligt. Lägg aldrig riktiga protokoll, utkast eller SQL-filer h
 
 ## Begränsningar
 
-- Rubrikerna känns igen efter vanliga mönster: "§ 12", "Dnr", "… beslut" och "… förslag till beslut". Avvikande protokoll ger varningar och måste rättas för hand.
+- Rubrikerna känns igen efter vanliga mönster: "§ 12", "Dnr", "… beslut", "Beslut – Förslag till …", "… förslag till beslut", "… förslag" och "Förslag till beslut på sammanträdet". Avvikande protokoll ger varningar och måste rättas för hand.
+- En innehållsförteckning med samma paragrafnummer hoppas över. Rader som återkommer på många sidor, som sidhuvud, datum och rader om digital signering, tas bort.
+- Förslag som lades på sammanträdet saknar organ. Den som går igenom utkastet anger vem som lade dem.
 - Tryckta sidnummer läses inte ut. PDF-sidnumret används.
 - Bilagor, närvaro, omröstningar och reservationer läses inte in.
 - D1 kör inte filen som en transaktion. Avbryts körningen halvvägs finns de första raderna kvar. Kontrollera och ta bort dem, eller kör om efter rättning.
+
+## Provat på riktiga protokoll
+
+Verktyget provades 2026-12-18 på tio offentliga protokoll från kommunstyrelse och kommunfullmäktige i Kungsbacka och Falkenberg. Protokollen sparades bara tillfälligt utanför arkivet och raderades efteråt.
+
+- Före rättningarna togs innehållsförteckningen för paragraferna, och inget beslut och inget diarienummer hittades.
+- Efter rättningarna hittades alla 234 paragrafer, alla diarienummer och beslutet i alla paragrafer utom informationspunkter, som får en varning.
+- Ingen beslutstext innehöll sidhuvud, sidfot eller ett annat avsnitt.
+
+Region Hallands mötessida avvisar automatiska förfrågningar och provades inte. Spärren ska respekteras.
 
 Provet `scripts/protokoll-check.mjs` kör hela kedjan med det påhittade protokollet i `tests/protokoll/`.
