@@ -43,7 +43,10 @@ export function database() {
 }
 
 // Samma gränssnitt som D1 använder i servern.
-export const d1 = db => ({prepare(sql){const stmt=db.prepare(sql);return {bind(...args){return {async all(){return {results:stmt.all(...args)}}}}}}});
+export const d1 = db => ({prepare(sql){const stmt=db.prepare(sql);return {bind(...args){return {
+ async all(){return {results:stmt.all(...args)}},
+ async run(){const r=stmt.run(...args);return {meta:{changes:Number(r.changes)}}}
+}}}}});
 
 export async function loadWorker() {
  return (await import(pathToFileURL(resolve('dist/server/index.js')))).default;
