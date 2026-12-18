@@ -24,6 +24,7 @@ node scripts/client-check.mjs
 node scripts/client-check-forbattringar.mjs
 node scripts/worker-check-dubbletter.mjs
 node scripts/worker-check-forbattringar.mjs
+node scripts/worker-check-sidan.mjs
 python3 tests/pollux/DEM-002/test.py
 python3 tests/pollux/DEM-002/test_id.py
 ```

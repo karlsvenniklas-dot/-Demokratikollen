@@ -4,7 +4,7 @@ const startLink=(href,label,name)=>`<a class="with-icon" href="${esc(href)}">${i
 function shell(title,body,path,status=200,active=path){
  const links=[...sections,['/bevakning','Bevakning'],['/sok','Sök'],['/granska','Granska']];
  const nav=links.map(([url,label],i)=>`<a href="${url}"${active===url||active.startsWith(url+'/')?' aria-current="page"':''}>${i===3?icon('save'):i===4?icon('search'):''}${label}${i===3?'<span class="count" data-total hidden></span>':''}</a>`).join('');
- return new Response(`<!doctype html><html lang="sv"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#123966"><title>${esc(title)} · Demokratikollen</title><link rel="stylesheet" href="/stil.css?v=22"><script defer src="/sida.js?v=22"></script></head><body>
+ return new Response(`<!doctype html><html lang="sv"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#123966"><meta name="description" content="Demokratikollen visar ärenden, förslag och beslut ur offentliga handlingar från Hallands kommuner, Region Halland och riksdagen. Varje uppgift har en källa."><title>${esc(title)} · Demokratikollen</title><link rel="stylesheet" href="/stil.css?v=23"><script defer src="/sida.js?v=22"></script></head><body>
  <a class="skip" href="#innehall">Hoppa till innehållet</a>
  <header><div class="wrap top"><a class="brand" href="/">${logo}Demokratikollen</a><nav aria-label="Huvudmeny">${nav}</nav><details class="mobile"><summary>${icon('menu')}Meny</summary><nav aria-label="Mobilmeny">${nav}${link('/kallor','Källor och täckning')}${link('/metod','Metod')}</nav></details></div></header>
  ${path==='/'||path==='/sok'?'':`<div class="searchbar"><div class="wrap">${searchForm()}${startLink('/sok','Alla sökfilter','filter')}</div></div>`}
@@ -16,8 +16,22 @@ function shell(title,body,path,status=200,active=path){
 const heading=(label,title,description='')=>`<div class="heading"><p class="eyebrow">${esc(label)}</p><h1>${esc(title)}</h1>${description?`<p class="lede">${esc(description)}</p>`:''}</div>`;
 const box=(title,text)=>`<div class="empty">${icon('info',22)}<div><strong>${esc(title)}</strong>${text?`<p>${esc(text)}</p>`:''}</div></div>`;
 const crumbs=items=>`<nav class="crumbs" aria-label="Brödsmulor">${[['/','Start'],...items].map(([href,name])=>link(href,name)).join('<span aria-hidden="true">/</span>')}</nav>`;
-const reviewLabel=status=>`<span class="review" title="Granskningsstatus">${icon('review',16)}${esc(status||'Uppgift saknas')}</span>`;
-const statusLabel=r=>`<div class="statuses"><span class="process" title="Processtatus">${icon(r.process==='Förslag till beslut'?'document':'calendar',16)}${esc(r.process)}</span>${reviewLabel(r.granskningsstatus)}</div>`;
+// Förklaringar av statusarna. De beskriver hur sidan räknar fram statusen, inte något enskilt ärende.
+const statusInfo={
+ 'Justerat beslut':'Beslutet står i ett protokoll som är justerat.',
+ 'Preliminärt beslut':'Beslutet står i ett protokoll som inte är justerat.',
+ 'Under beredning':'Inget beslut är inlagt för ärendet.',
+ 'Förslag till beslut':'Ett förslag till beslut. Det är inte ett beslut.',
+ OGRANSKAD:'Mänsklig granskning av uppgifterna återstår.',
+ VERIFIERAD:'En människa har kontrollerat uppgifterna mot källan. AI får aldrig sätta den statusen.'
+};
+const statusTitle=(kind,value)=>esc(kind+(statusInfo[value]?': '+statusInfo[value]:''));
+const statusNote=r=>{
+ const parts=[r.process,r.granskningsstatus].filter(v=>statusInfo[v]).map(v=>`<strong>${esc(v[0]+v.slice(1).toLowerCase())}:</strong> ${esc(statusInfo[v])}`);
+ return parts.length?`<p class="meta status-note">${parts.join(' ')} ${link('/metod#status','Alla statusar')}</p>`:'';
+};
+const reviewLabel=status=>`<span class="review" title="${statusTitle('Granskningsstatus',status)}">${icon('review',16)}${esc(status||'Uppgift saknas')}</span>`;
+const statusLabel=r=>`<div class="statuses"><span class="process" title="${statusTitle('Processtatus',r.process)}">${icon(r.process==='Förslag till beslut'?'document':'calendar',16)}${esc(r.process)}</span>${reviewLabel(r.granskningsstatus)}</div>`;
 function searchForm(){
  return `<form class="quicksearch" action="/sok" role="search">${icon('search',23)}<label class="sr" for="snabbsok">Sök i protokoll, ärenden och beslut</label><input id="snabbsok" type="search" name="q" placeholder="Ämne eller nummer" maxlength="160"><button>Sök</button></form>`;
 }
@@ -86,7 +100,8 @@ async function homePage(db,params) {
  ${rows.map(anyCard).join('')||box('Inga poster ännu')}
  <p>${link('/sok'+(selected?'?niva='+selected:''),'Visa fler handlingar')}</p></section>
  <aside><section class="side"><h2>${icon('save',23)} Mina bevakningar</h2><div data-preview><p>Spara ärenden och dokument i den här webbläsaren.</p></div>${link('/bevakning','Visa bevakningar')}</section>
- <section class="side"><h2>${icon('document',23)} Källor och täckning</h2><p>${updateText}</p>${link('/kallor','Se källregistret')} · ${link('/metod','Metod')}</section></aside>
+ <section class="side"><h2>${icon('document',23)} Källor och täckning</h2><p>${updateText}</p>${link('/kallor','Se källregistret')} · ${link('/metod','Metod')}</section>
+ <section class="side"><h2>${icon('review',23)} Ny här?</h2><ul class="plain"><li>Varje ärende visar förslag och beslut var för sig, med länk till källan.</li><li>Etiketterna visar hur långt ärendet har kommit och om en människa har granskat uppgifterna.</li><li>Saknas en uppgift i källan står det ”uppgift saknas”.</li></ul>${link('/metod#status','Så läser du statusarna')}</section></aside>
  </div></div>`;
 }
 async function watchPage(db){

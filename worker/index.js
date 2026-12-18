@@ -162,7 +162,6 @@ async function casePage(db,id) {
    process:'Förslag till beslut',granskningsstatus:'OGRANSKAD'
  }));
  const timeline=[...proposalEvents,...rows].sort((a,b)=>a.datum.localeCompare(b.datum));
- const statusNotes='<p class="meta">Justerat beslut betyder att protokollet är justerat. Ogranskad betyder att mänsklig granskning av uppgifterna återstår.</p>';
  const condition=row.villkor_ordagrant ? `<section id="villkor"><h2>Villkor och kommunernas beslut</h2><blockquote>${esc(row.villkor_ordagrant)}</blockquote>
    <p>${evidenceLink(row)}</p><p>Om kommunens beslut uppfyller regionens villkor bedöms inte här.</p>
    <table><thead><tr><th scope="col">Kommun</th><th scope="col">Kommunens beslut</th></tr></thead><tbody>
@@ -184,7 +183,7 @@ async function casePage(db,id) {
    <nav aria-label="I ärendet">${anchors.filter(([,label,show=true])=>show).map(([id,label])=>link('#'+id,label)).join('')}</nav>
    </div></aside>
    <div class="case-heading"><p class="eyebrow">${esc(areaName(row))} · ${esc(row.diarienummer||missing)}</p>
-   <h1>${esc(row.rubrik)}</h1>${statusLabel(row)}${statusNotes}
+   <h1>${esc(row.rubrik)}</h1>${statusLabel(row)}${statusNote(row)}
    ${row.protokollrubrik?`<p><strong>Protokollets rubrik:</strong> ${esc(row.protokollrubrik)}</p>`:''}
    <div class="tools">${auditLink(id)}${watch(id,row.rubrik)}<button class="secondary" type="button" data-copy>${icon('link')}Kopiera länk</button><button type="button" class="secondary" data-print>${icon('print')}Skriv ut</button><form action="${esc(casePath(id))}" method="get"><button class="secondary" name="blad" value="1">${icon('document')}Hämta granskningsblad</button></form>${link('/rattelser?arende='+encodeURIComponent(id),'Notera fel')}</div><label data-address hidden>Markera och kopiera ärendelänken<input readonly></label></div>
    <div class="case-body">
@@ -326,7 +325,7 @@ async function route(request,env) {
  }
  if(path==='/bevakning') return shell('Bevakning',await watchPage(db),path);
  if(path==='/metod') return shell('Metod',heading('Arbetssätt','Metod')+
-  '<section class="row"><h2>Förslag, beslut och granskning</h2><p>Förslag och beslut redovisas var för sig med källa. Processtatus bygger på handlingens uppgift om justering. Granskningsstatus visar om posten har verifierats. AI får aldrig sätta statusen Verifierad.</p><h2>Källor och luckor</h2><p>En koppling mellan nivåer visas när en offentlig handling belägger den. Saknade uppgifter markeras i berörd vy. Statistik kräver granskat underlag och redovisad täckning.</p><h2>Sökning och datum</h2><p>Varje sökord ska finnas i posten. Ordbörjan räcker, så ”patientnämnd” hittar även ”patientnämnden”. En fullständig dokumentbeteckning med riksmöte och nummer söks exakt.</p><p>För förslag som bara återges i ett senare protokoll visas det protokollets datum med en särskild etikett. För riksdagsdokument utgår sorteringen från datumfältet i Riksdagens öppna data. Dokumentets eget datum visas separat när det är känt.</p><h2>Bevakning och rättelser</h2><p>Bevakningar och listor sparas i din webbläsare. Du kan flytta dem med export och import. Rättelsenoteringar laddas ner som en textfil. Ingen av funktionerna skickar meddelanden.</p></section>',path);
+  '<section class="row"><h2>Förslag, beslut och granskning</h2><p>Förslag och beslut redovisas var för sig med källa. Processtatus bygger på handlingens uppgift om justering. Granskningsstatus visar om posten har verifierats. AI får aldrig sätta statusen Verifierad.</p><h2 id="status">Statusar</h2><dl class="terms">'+Object.entries(statusInfo).map(([k,v])=>`<dt>${esc(k[0]+k.slice(1).toLowerCase())}</dt><dd>${esc(v)}</dd>`).join('')+'</dl><h2>Källor och luckor</h2><p>En koppling mellan nivåer visas när en offentlig handling belägger den. Saknade uppgifter markeras i berörd vy. Statistik kräver granskat underlag och redovisad täckning.</p><h2>Sökning och datum</h2><p>Varje sökord ska finnas i posten. Ordbörjan räcker, så ”patientnämnd” hittar även ”patientnämnden”. En fullständig dokumentbeteckning med riksmöte och nummer söks exakt.</p><p>För förslag som bara återges i ett senare protokoll visas det protokollets datum med en särskild etikett. För riksdagsdokument utgår sorteringen från datumfältet i Riksdagens öppna data. Dokumentets eget datum visas separat när det är känt.</p><h2>Bevakning och rättelser</h2><p>Bevakningar och listor sparas i din webbläsare. Du kan flytta dem med export och import. Rättelsenoteringar laddas ner som en textfil. Ingen av funktionerna skickar meddelanden.</p></section>',path);
  if(path==='/om') return shell('Om',heading('Om projektet','Demokratikollen','Ett ägarprivat projekt för att följa offentliga handlingar på kommunal, regional och nationell nivå.')+`<p>${updateText}</p>`,path);
  if(path==='/rattelser')return shell('Rättelser',await correctionPage(db,url.searchParams),path);
  let parts;

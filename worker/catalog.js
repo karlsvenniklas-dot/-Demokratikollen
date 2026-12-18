@@ -110,6 +110,12 @@ async function searchPage(db,params) {
   return `<label>${label}<select name="${k}"><option value="">Alla</option>${choices.map(([val,s])=>`<option value="${esc(val)}"${val===values[k]?' selected':''}>${esc(s)}</option>`).join('')}</select></label>`;
  };
  const results=all.map(r=>matchRecord(r,tokens,fold(term),ranks.get(r.handelse_id),areasByCode.get(r.omrade_kod))).filter(Boolean);
+ // Inga träffar med filter: räkna träffarna utan filter, så att besökaren ser om filtren är orsaken.
+ let unfiltered=0;
+ if(!results.length&&active.length&&!invalidDate&&!(term&&!tokens.length)){
+  const [c,p,d]=await Promise.all([query(db,caseSelect),query(db,proposalSelect),query(db,nationalSelect)]);
+  unfiltered=[...c,...p.map(withProposalSource),...d].filter(r=>matchRecord(r,tokens,fold(term),ranks.get(r.handelse_id),areasByCode.get(r.omrade_kod))).length;
+ }
  const sort=['aldst','senast'].includes(params.get('sort'))?params.get('sort'):'relevans';
  results.sort((a,b)=>sort==='aldst'?newest(b,a):sort==='senast'?newest(a,b):b.score-a.score||newest(a,b));
  const pageSize=12,pages=Math.max(1,Math.ceil(results.length/pageSize));
@@ -134,5 +140,6 @@ async function searchPage(db,params) {
  <section id="resultat"><div class="section-title"><h2>${results.length} ${results.length===1?'träff':'träffar'}</h2><nav class="switch" aria-label="Sortering">${[['relevans','Relevans'],['senast','Nyast'],['aldst','Äldst']].map(([k,name])=>`<a href="${esc(address('sort',k))}" ${sort===k?'aria-current="true"':''}>${name}</a>`).join('')}</nav></div>
  ${active.length?`<div class="tools facets">${active.map(k=>`<a class="secondary" href="${esc(address(k,''))}"><span class="sr">Ta bort filter </span>${esc(labels[k]?.[1].find(([v])=>v===values[k])?.[1]||((k==='fran'?'Från ':k==='till'?'Till ':'')+values[k]))}${icon('close',17)}</a>`).join('')}</div>`:''}
  ${cards||box(invalidDate?'Kontrollera datumintervallet':'Inga träffar i det insamlade materialet.',invalidDate?'Från datum måste vara samma dag som eller tidigare än Till datum.':'Det betyder inte att inget har hänt. Prova ett kortare sökord eller ta bort ett filter.')}
+ ${unfiltered?`<p class="hint">Utan filter finns ${unfiltered} ${unfiltered===1?'träff':'träffar'}${term?' för ”'+esc(term)+'”':''}. ${link('/sok'+(term?'?q='+encodeURIComponent(term):''),'Visa utan filter')}</p>`:''}
  ${pages>1?`<nav class="pager" aria-label="Resultatsidor">${page>1?link(address('sida',page-1),'Föregående'):''} Sida ${page} av ${pages} ${page<pages?link(address('sida',page+1),'Nästa'):''}</nav>`:''}</section>`;
 }
