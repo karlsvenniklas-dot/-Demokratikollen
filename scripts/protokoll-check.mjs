@@ -144,6 +144,21 @@ Object.assign(g.paragrafer[0],{arende_id:'prov-lekplats',nytt_arende:true});g.pa
  assert.match(utomSidor,/Påhittad lekplats/);
  assert.doesNotMatch(utomSidor,/påhittat stöd|PN-2026\/00102/,'en paragraf med sekretess blir inget ärende, beslut eller sökord');
 });
+await check('Stil D: kommunstyrelsens förslag, sekretessärende och text över sidbrytning',()=>{
+ const u=utkast(readFileSync('tests/protokoll/pahittat-protokoll-d.txt','utf8'),{...meta,datum:'2026-09-08'});
+ assert.deepEqual(u.paragrafer.map(p=>[p.paragraf,p.diarienummer,p.sida,p.hoppa_over]),[
+  ['§ 60','KS 2026/120',1,false],['§ 61','KS 2026/121',2,true],['§ 62','KS 2026/122',2,false]]);
+ const [p60,p61,p62]=u.paragrafer;
+ // Verktyget avgör inte om styrelsens förslag till fullmäktige är ett beslut. En människa gör det.
+ assert.equal(p60.beslut,null);
+ assert.deepEqual(p60.forslag.map(f=>[f.organ_namn,f.ordalydelse]),[['Kommunstyrelsen','Kommunfullmäktige antar en påhittad budget för Provby.']]);
+ assert.ok(p60.varningar.includes('Inget avsnitt med rubriken Beslut hittades.'));
+ assert.equal(p61.rubrik,'Sekretessärende');
+ assert.match(p61.varningar[0],/sekretess/);
+ // Beslutet fortsätter på nästa sida. Sidhuvud och sidfot följer inte med.
+ assert.match(p62.beslut.ordalydelse,/^Kommunstyrelsen beviljar ett påhittat bidrag\s+om 5 000 kronor\.$/);
+ assert.doesNotMatch(JSON.stringify(u.paragrafer),/Påhittade kommunstyrelsen|\d\(3\)/);
+});
 await check('Text med kontrolltecken i stället för bokstäver stoppas',()=>{
  assert.throws(()=>utkast(readFileSync('tests/protokoll/kontrolltecken.txt','utf8'),meta),/kontrolltecken/);
 });
