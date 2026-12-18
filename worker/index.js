@@ -32,6 +32,8 @@ const caseSelect = `SELECT a.id,a.rubrik,a.protokollrubrik,a.diarienummer,o.namn
   JOIN arendehandelse h ON h.arende_id=a.id JOIN dokument d ON d.id=h.dokument_id
   LEFT JOIN beslut b ON b.handelse_id=h.id
   LEFT JOIN belagg e ON e.objekt_typ='BESLUT' AND e.objekt_id=b.id AND e.dokument_id=d.id AND e.sida=h.sida`;
+// Listor över ärenden visar varje ärende en gång, med samma händelse som ärendesidan: den senaste.
+const latestEvent = `h.id=(SELECT x.id FROM arendehandelse x WHERE x.arende_id=a.id ORDER BY x.datum DESC,x.id DESC LIMIT 1)`;
 
 const updateText = 'Pilotmaterial läggs in manuellt från offentliga källor. Schemalagd insamling är inte aktiverad.';
 const sourceEvidence = Object.create(null);
@@ -69,8 +71,9 @@ async function areaPage(db, level, slug, tab) {
   const title = areaName(area);
   if(!area.aktiv)return {title,body:crumbs([[level==='REGION'?'/region':'/kommun',level==='REGION'?'Landstingskollen':'Kommunkollen']])+heading('Områdesregister',title)+box(noData,`Demokratikollen har inte samlat in uppgifter för ${title}. Det betyder inte att inget har hänt.`)};
   const sources = await query(db,sourceCounts+' WHERE k.omrade_kod=? ORDER BY k.namn',area.scb_kod);
-  const [cases, meetings, related, searches, originals] = await Promise.all([
+  const [cases, latestCases, meetings, related, searches, originals] = await Promise.all([
     query(db,caseSelect+' WHERE o.omrade_kod=? ORDER BY h.datum DESC,h.id LIMIT 50',area.scb_kod),
+    query(db,caseSelect+' WHERE o.omrade_kod=? AND '+latestEvent+' ORDER BY h.datum DESC,h.id LIMIT 50',area.scb_kod),
     query(db,'SELECT m.id,m.datum,o.namn FROM mote m JOIN organ o ON o.id=m.organ_id WHERE o.omrade_kod=? ORDER BY m.datum DESC LIMIT 50',area.scb_kod),
     query(db,`SELECT a.id,a.diarienummer,a.rubrik,t.id AS target,t.diarienummer AS kommun_dnr,g.namn
       FROM arende_koppling k JOIN arende a ON a.id=k.arende_id JOIN organ o ON o.id=a.organ_id
@@ -88,7 +91,7 @@ async function areaPage(db, level, slug, tab) {
   const sourcesPanel = '<section><h2>Offentliga källor</h2>'+sourceList(sources)+'</section>';
   const content = {
     moten: meetings.length ? meetings.map(m=>`<article class="row"><h3>${link('/mote/'+m.id,m.namn)}</h3><p>${date(m.datum)}</p></article>`).join('') : box(noData,'Möten och protokoll har ännu inte lagts in.'),
-    arenden: cases.length ? cases.map(r=>caseCard(r)).join('') : box(noData,'Ärenden har ännu inte lagts in.'),
+    arenden: latestCases.length ? latestCases.map(r=>caseCard(r)).join('') : box(noData,'Ärenden har ännu inte lagts in.'),
     beslutstidslinje: cases.length ? `<div class="timeline">${[...cases].reverse().map(r=>caseCard(r)).join('')}</div>` : box(noData,'Beslut har ännu inte lagts in.'),
     politiker: box(missing,'Inga politikerprofiler har lagts in.'),
     statistik: box(missing,'Det finns ännu inget tillräckligt granskat underlag för statistik.'),
