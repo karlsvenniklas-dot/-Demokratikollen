@@ -23,10 +23,13 @@ const BESLUT=/^(?:(.{2,60}?)s\s+)?beslut(?:\s*[–-]\s*(?:förslag till|för fas
 // "Arbetsutskottets förslag till beslut", "Valberedningens förslag", "Förslag till beslut på sammanträdet".
 const FORSLAG=/^(?:(.{2,60}?)s\s+)?förslag(?: till beslut)?(?: på sammanträdet)?\s*:?\s*$/i;
 // Sidfötter och sidhuvuden som inte hör till texten, till exempel "Sida 2 av 5" och "3 (12)".
-const SIDFOT=/^\s*(?:sida\s+)?\d{1,3}\s*(?:\(\s*\d{1,3}\s*\)|av\s+\d{1,3})\s*$|^\s*sida\s+\d{1,3}\s*$|^\s*justerandes\s+sign(?:atur)?\b.*$|^\s*utdragsbestyrkande\b.*$/i;
+// En bilaga kan ha egna sidnummer på samma rad: "Sida 39 av 57   1 (16)".
+const SIDFOT=/^\s*(?:(?:sida\s+)?\d{1,3}\s*(?:\(\s*\d{1,3}\s*\)|av\s+\d{1,3})\s*)+$|^\s*sida\s+\d{1,3}\s*$|^\s*justerandes\s+sign(?:atur)?\b.*$|^\s*utdragsbestyrkande\b.*$/i;
 // "§ 12", "§12" och "KF § 12" med organets förkortning först.
 const PARAGRAF=/^\s*(?:[A-ZÅÄÖ]{1,6}\s+)?§\s*(\d{1,4})\b[\s.:–-]*(.*)$/;
 const NUMMER='[A-ZÅÄÖ]{0,8}[\\s-]?\\d{4}[/.:-]\\d{1,6}(?:[./:-]\\d{1,6})*';
+// Ett diarienummer ensamt på en rad ska börja med bokstäver, så att ett datum inte tas för ett.
+const ENSAMT_DNR=new RegExp('^'+NUMMER.replace('{0,8}','{1,8}')+'$');
 const DNR=new RegExp('\\b(?:dnr|diarienummer|diarienr|ärendenummer)\\.?\\s*:?\\s*('+NUMMER+')','i');
 // Diarienummer sist i rubriken, som "Påhittad förskola, PN 2026/55" eller "Påhittad förskola (2026 PN0055)".
 const DNR_I_RUBRIK=/(?:,\s*([A-ZÅÄÖ]{1,8}[\s-]\d{4}[/-]\d{1,6})|\s*\((\d{4}\s?[A-ZÅÄÖ]{1,8}\s?\d{1,6})\))\s*$/;
@@ -102,7 +105,7 @@ export function utkast(text,meta){
   const iRad=rubrik.match(DNR);
   if(iRad){dnr=iRad[1];rubrik=ren(rubrik.replace(iRad[0],''))}
   // "§ 72 PN-2026-00203": diarienumret står ensamt på paragrafraden, utan "Dnr".
-  else if(new RegExp('^'+NUMMER+'$').test(rubrik)){dnr=rubrik;rubrik=''}
+  else if(ENSAMT_DNR.test(rubrik)){dnr=rubrik;rubrik=''}
   if(!rubrik){
    // Rubriken är de första raderna med text, fram till en avsnittsrubrik eller tom rad.
    const delar=[];
@@ -113,6 +116,9 @@ export function utkast(text,meta){
   }
   const iSlut=rubrik?.match(DNR_I_RUBRIK);
   if(iSlut){dnr=dnr||iSlut[1]||iSlut[2];rubrik=ren(rubrik.slice(0,iSlut.index))}
+  // Med "pdftotext -layout" kan diarienumret stå ensamt efter en tom rad: "(2026 PN0055)".
+  if(!dnr){const q=egna.findIndex(r=>ren(r.text));const t=q>=0?ren(egna[q].text):'';const m=t.match(/^\((\d{4}\s?[A-ZÅÄÖ]{1,8}\s?\d{1,6})\)$/);
+   if(m||ENSAMT_DNR.test(t)){dnr=m?m[1]:t;egna.splice(q,1)}}
   return {nummer:s.nummer,sida:rader[s.k].sida,rubrik,dnr,rader:egna};
  });
  const ut=paragrafer.map(x=>{

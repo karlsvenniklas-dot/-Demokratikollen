@@ -6,7 +6,7 @@ Arkivet är offentligt. Lägg aldrig riktiga protokoll, utkast eller SQL-filer h
 
 ## Steg
 
-1. **Text ur PDF-filen.** Använd till exempel `pdftotext -layout protokoll.pdf protokoll.txt` (Poppler). Sidorna skiljs åt med sidbrytning. Utan Poppler går Python-paketet pypdf också: sidornas text sammanfogad med `\f`. Är PDF-filen inskannad finns ingen text, och verktyget stoppar. Text från textigenkänning måste granskas för sig.
+1. **Text ur PDF-filen.** Använd `pdftotext -layout protokoll.pdf protokoll.txt` (Poppler). Utan `-layout` hamnar rubrikerna ofta i fel ordning, och då hittas sällan något beslut. Sidorna skiljs åt med sidbrytning. Utan Poppler går Python-paketet pypdf också: sidornas text sammanfogad med `\f`. Är PDF-filen inskannad finns ingen text, och verktyget stoppar. Text från textigenkänning måste granskas för sig.
 
 2. **Utkast.**
 
@@ -67,5 +67,11 @@ Ett tredje prov gjordes samma dag på 18 protokoll från Varberg, Kungsbacka och
 - ett diarienummer utan "Dnr" på paragrafraden blev rubrik.
 
 Efter rättningarna hittades alla paragrafer som finns i de publicerade filerna, och alla diarienummer utom i ärenden med sekretess. Ingen av 345 texter innehöll sidhuvud eller ett annat avsnitt.
+
+Ett kontrollprov 2026-12-19 körde 14 protokoll med uppställningarna från de två första proven, från alla sex kommuner, med både den gamla och den nya koden. Texten togs ut med `pdftotext`, både med och utan `-layout`. Ingen rättning gjorde resultatet sämre. Två nya fel rättades:
+- med `-layout` står diarienumret i Hyltes protokoll ensamt efter en tom rad, och inget av dem hittades;
+- en sidfot med bilagans egna sidnummer på samma rad, som "Sida 39 av 57   1 (16)", följde med i texten.
+
+Utan `-layout` hittades beslut bara i 5 av 14 protokoll, och oftast bara i enstaka paragrafer. Med `-layout` hittades alla paragrafer, och alla diarienummer utom i ärenden med sekretess.
 
 Provet `scripts/protokoll-check.mjs` kör hela kedjan med det påhittade protokollet i `tests/protokoll/`.

@@ -172,6 +172,12 @@ await check('Stil E: "Beslut – för fastställande i …", separat justering, 
  assert.match(p72.rubrik,/^Påhittad utredning/,'diarienumret är inte rubriken');
  for(const p of [p72,p73])assert.match(p.varningar[0],/sekretess/);
 });
+await check('Stil F (pdftotext -layout): diarienummer ensamt efter tom rad, datum som inte är diarienummer och dubbel sidfot',()=>{
+ const u=utkast(readFileSync('tests/protokoll/pahittat-protokoll-f.txt','utf8'),{...meta,datum:'2026-11-03'});
+ assert.deepEqual(u.paragrafer.map(p=>[p.paragraf,p.rubrik,p.diarienummer,p.sida]),[
+  ['§ 80','Påhittad gångbro','2026 PN0080',1],['§ 81','Påhittad tidplan',null,2],['§ 82','Påhittade meddelanden','PN 2026/82',3]],'ett datum ensamt på en rad är inget diarienummer');
+ assert.equal(u.paragrafer[0].beslut.ordalydelse,'Provnämnden bygger en påhittad gångbro.','sidfoten "Sida 1 av 3   1 (2)" följer inte med');
+});
 await check('Text med kontrolltecken i stället för bokstäver stoppas',()=>{
  assert.throws(()=>utkast(readFileSync('tests/protokoll/kontrolltecken.txt','utf8'),meta),/kontrolltecken/);
 });
