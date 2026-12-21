@@ -1,6 +1,6 @@
 -- DEM-002. Inga ändringar av befintliga rader. Kör atomärt i en separat migration.
 CREATE TABLE dem_granskningsbelagg (
- id TEXT PRIMARY KEY NOT NULL CHECK(length(trim(id)) > 0),
+ id TEXT PRIMARY KEY NOT NULL CHECK(length(trim(id,char(32,9,10,11,12,13,160))) > 0),
  dokument_id TEXT NOT NULL REFERENCES dokument(id),
  belagg_id TEXT REFERENCES belagg(id),
  dokument_sha256 TEXT NOT NULL CHECK(length(dokument_sha256)=64 AND dokument_sha256 NOT GLOB '*[^0-9a-f]*'),
