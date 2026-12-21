@@ -2,11 +2,39 @@ const get=s=>document.querySelector(s);
 const key='demokratikollen-bevakning-v1';
 const notice=get('#notice');
 let clearNotice;
-function tell(message){
- notice.textContent=message;
- clearTimeout(clearNotice);
- clearNotice=setTimeout(()=>notice.textContent='',3600);
+// Vanliga meddelanden försvinner efter 3,6 sekunder. Fel läses upp som alert, står kvar och
+// stängs med knappen, med Escape eller av nästa meddelande. Knappen skapas bara där DOM-metoderna finns.
+function closeNotice(){
+ const hadFocus=closer&&document.activeElement===closer;
+ notice.textContent='';
+ notice.dataset.kind='';
+ notice.setAttribute?.('role','status');
+ if(hadFocus)get('#innehall')?.focus();
 }
+let closer;
+function closeButton(){
+ if(!closer){
+  closer=document.createElement('button');
+  closer.setAttribute('type','button');
+  closer.setAttribute('aria-label','Stäng meddelandet');
+  closer.className='notice-close';
+  closer.textContent='Stäng';
+  closer.addEventListener('click',closeNotice);
+ }
+ return closer;
+}
+function tell(message,error=false){
+ notice.setAttribute?.('role',error?'alert':'status');
+ notice.textContent=message;
+ notice.dataset.kind=error?'error':'';
+ if(error&&typeof notice.append==='function')notice.append(closeButton());
+ clearTimeout(clearNotice);
+ if(!error)clearNotice=setTimeout(()=>notice.textContent='',3600);
+}
+const fail=message=>tell(message,true);
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'&&notice.dataset.kind==='error')closeNotice();
+});
 function downloadFile(filename,body,mime){
  const url=URL.createObjectURL(new Blob([body],{type:mime}));
  const a=document.createElement('a');
@@ -36,7 +64,7 @@ function save(entries,message){
   localStorage.setItem(key,JSON.stringify(clean(entries)));
   renderWatches();
   tell(message);
- } catch {tell('Kunde inte spara i den här webbläsaren. Kontrollera lagringsutrymmet och listans storlek.')}
+ } catch {fail('Kunde inte spara i den här webbläsaren. Kontrollera lagringsutrymmet och listans storlek.')}
 }
 function element(tag,text,css){
  const el=document.createElement(tag);
@@ -89,7 +117,7 @@ function watchView(entries){
     form.onsubmit=e=>{
      e.preventDefault();
      const currentEntries=readWatches();
-     if(!currentEntries)return tell('Listorna kunde inte läsas.');
+     if(!currentEntries)return fail('Listorna kunde inte läsas.');
      save(currentEntries.map(x=>x.id===entry.id?{...x,group:input.value}:x),'Listan sparades.');
     };
     card.append(form);
@@ -133,7 +161,7 @@ document.addEventListener('click',event=>{
  const button=event.target.closest('button[data-watch]');
  if(!button)return;
  const entries=readWatches();
- if(!entries)return tell('Tillåt lokal lagring för att spara bevakningar.');
+ if(!entries)return fail('Tillåt lokal lagring för att spara bevakningar.');
  const {watch:id,label,kind}=button.dataset;
  if(entries.some(r=>r.id===id)){
   save(entries.filter(r=>r.id!==id),'Bevakningen togs bort.');
@@ -142,8 +170,8 @@ document.addEventListener('click',event=>{
 });
 get('[data-export]')?.addEventListener('click',()=>{
  const entries=readWatches();
- if(!entries)return tell('Bevakningarna kunde inte läsas.');
- if(!entries.length)return tell('Spara en bevakning först.');
+ if(!entries)return fail('Bevakningarna kunde inte läsas.');
+ if(!entries.length)return fail('Spara en bevakning först.');
  downloadFile('demokratikollen-bevakningar.json',JSON.stringify(entries,null,2),'application/json');
 });
 get('#watch-import')?.addEventListener('change',async event=>{
@@ -157,7 +185,7 @@ get('#watch-import')?.addEventListener('change',async event=>{
   const additions=entries.filter(item=>!saved.some(s=>s.id===item.id));
   if(additions.length+saved.length>500)throw Error();
   save([...saved,...additions],'Nya bevakningar i listan: '+additions.length);
- }catch{tell('Ogiltig bevakningsfil eller för många bevakningar. Högst 500 får sparas.')}
+ }catch{fail('Ogiltig bevakningsfil eller för många bevakningar. Högst 500 får sparas.')}
  input.value='';
 });
 window.addEventListener('storage',renderWatches);
@@ -191,7 +219,7 @@ get('[data-copy]')?.addEventListener('click',async ()=>{
 get('[data-print]')?.addEventListener('click',()=>window.print());
 get('[data-note]')?.addEventListener('click',()=>{
  const text=get('#correction').value.trim();
- if(!text){get('#correction').focus();return tell('Beskriv vad som behöver kontrolleras.')}
+ if(!text){get('#correction').focus();return fail('Beskriv vad som behöver kontrolleras.')}
  const item=get('[data-note]').dataset.case;
  downloadFile('rattelsenotering'+(item?'-'+item:'')+'.txt',['Demokratikollen · Rättelsenotering',get('#reference').value,text].join('\n\n'),'text/plain;charset=utf-8');
 });
@@ -241,26 +269,26 @@ if(get('[data-journal]')){
      panel.append(details);
     }
    }
-  }catch{tell('Kunde inte läsa den lokala journalen.')}
+  }catch{fail('Kunde inte läsa den lokala journalen.')}
  }
  form?.addEventListener('submit',e=>{
   e.preventDefault();
   const author=get('#by').value.trim(),outcome=get('#opinion').value,memo=get('#memo').value.trim();
-  if(!author||!outcome)return tell('Ange granskare och välj utfall.');
-  if(outcome==='Behöver rättas'&&!memo)return tell('Beskriv vad som behöver rättas.');
+  if(!author||!outcome)return fail('Ange granskare och välj utfall.');
+  if(outcome==='Behöver rättas'&&!memo)return fail('Beskriv vad som behöver rättas.');
   try{
    const sources=[...document.querySelectorAll('[data-sources] article')].map(a=>({text:a.innerText,url:a.querySelector('a').href}));
    const entry={id:form.dataset.audit,number:form.dataset.number,title:get('h1').textContent,author,outcome,memo,sources,time:new Date().toISOString()};
    localStorage.setItem(prefix+crypto.randomUUID(),JSON.stringify(entry));
    form.reset();show();tell('Bedömningen sparades lokalt.');
-  }catch{tell('Kunde inte spara. Kontrollera webbläsarens lagring.')}
+  }catch{fail('Kunde inte spara. Kontrollera webbläsarens lagring.')}
  });
  get('[data-journal]').onclick=()=>{
   try{
    const rows=read();
-   if(!rows.length)return tell('Journalen är tom.');
+   if(!rows.length)return fail('Journalen är tom.');
    downloadFile('demokratikollen-journal.json',JSON.stringify(rows,null,2),'application/json');
-  }catch{tell('Journalen kunde inte exporteras.')}
+  }catch{fail('Journalen kunde inte exporteras.')}
  };
  queue?.addEventListener('input',show);
  window.addEventListener('storage',show);
@@ -287,7 +315,7 @@ if(home){
    if(picker.value)localStorage.setItem(storageKey,picker.value);
    else localStorage.removeItem(storageKey);
    tell(picker.value?'Hemkommunen sparades i webbläsaren.':'Hemkommunen togs bort.');
-  }catch{tell('Valet visas tillfälligt. Webbläsaren kunde inte spara det.')}
+  }catch{fail('Valet visas tillfälligt. Webbläsaren kunde inte spara det.')}
  });
  window.addEventListener('pageshow',restoreHome);
  window.addEventListener('storage',restoreHome);
