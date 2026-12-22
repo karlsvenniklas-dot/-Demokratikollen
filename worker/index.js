@@ -8,7 +8,14 @@ const noData = 'Ingen insamling ännu';
 const missing = 'Uppgift saknas i offentlig källa';
 const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 const link = (url, label) => `<a href="${esc(url)}">${esc(label)}</a>`;
-const date = value => value ? new Intl.DateTimeFormat('sv-SE',{dateStyle:'medium',timeZone:'Europe/Stockholm'}).format(new Date(value)) : missing;
+// Date gör om 2026 till 1 januari och 30 februari till 2 mars. Sådana värden visas som oklara.
+function formatDate(value,options) {
+ const day=String(value).slice(0,10);
+ const parsed=new Date(value),calendar=new Date(day);
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(day)||isNaN(parsed)||isNaN(calendar)||calendar.toISOString().slice(0,10)!==day)return 'Oklart datum';
+ return new Intl.DateTimeFormat('sv-SE',{...options,timeZone:'Europe/Stockholm'}).format(parsed);
+}
+const date = value => value ? formatDate(value,{dateStyle:'medium'}) : missing;
 const pageLink = (row,page=row.sida) => `${row.url_original}#page=${page}`;
 function pageLabel(row) {
  const printed=row.tryckt_sida
@@ -20,6 +27,7 @@ const evidenceLink = row => startLink(pageLink(row),pageLabel(row),'document');
 function originalText(row,title) {
  return row.ordalydelse ? `<h3>${esc(title)}</h3><blockquote>${esc(row.ordalydelse)}</blockquote><p class="meta">${esc(row.textmetod)} · ${evidenceLink(row)}</p>` : '';
 }
+const numbered = (number,title) => number ? number+' · '+title : title;
 const areaName = row => row.niva === 'REGION' && row.slug === 'halland' ? 'Region Halland' : row.namn;
 // Id kan innehålla tecken som #, ? och %. Länkar kodas, och route avkodar dem.
 const casePath = id => '/arende/'+encodeURIComponent(id);
@@ -110,7 +118,8 @@ async function areaPage(db, level, slug, tab) {
     tab==='kallor' ? query(db,`SELECT l.* FROM protokollsokning l JOIN kalla k ON k.id=l.kalla_id
       WHERE k.omrade_kod=? ORDER BY l.motesdatum`,area.scb_kod) : [],
     tab==='kallor' && slug===sourceSettings.copies.slug ? query(db,`SELECT d.id,d.titel,
-      (SELECT max(h.hamtad_tid) FROM protokollhamtning h WHERE h.url=d.url_original) AS hamtad
+      (SELECT h.hamtad_tid FROM protokollhamtning h WHERE h.url=d.url_original
+        ORDER BY julianday(h.hamtad_tid) DESC,h.hamtad_tid DESC LIMIT 1) AS hamtad
       FROM dokument d JOIN kalla k ON k.id=d.kalla_id WHERE k.omrade_kod=? ORDER BY d.datum`,area.scb_kod) : []
   ]);
   const base = areaPath(area);
@@ -132,7 +141,7 @@ async function areaPage(db, level, slug, tab) {
     if(!byContract.has(item.id))byContract.set(item.id,[]);
     byContract.get(item.id).push(item);
   }
-  const links=Array.from(byContract.values(),items=>`<article class="row"><p class="eyebrow">Samma avtal</p><h3>${link(casePath(items[0].id),items[0].diarienummer+' · '+items[0].rubrik)}</h3><div class="tools">${items.map(item=>link(casePath(item.target),item.namn+' '+item.kommun_dnr)).join('')}</div></article>`).join('');
+  const links=Array.from(byContract.values(),items=>`<article class="row"><p class="eyebrow">Samma avtal</p><h3>${link(casePath(items[0].id),numbered(items[0].diarienummer,items[0].rubrik))}</h3><div class="tools">${items.map(item=>link(casePath(item.target),item.namn+' '+(item.kommun_dnr??'(diarienummer saknas)'))).join('')}</div></article>`).join('');
   return {title:tab?current[1]+' · '+title:title,body:crumbs([[level==='REGION'?'/region':'/kommun',part]])+
     `<div class="section-title area-title"><h1>${esc(title)}</h1>${startLink('/sok?omrade='+area.scb_kod,'Sök i området','search')}</div>
     <nav class="tabs" aria-label="Områdets sidor">${nav.filter(([suffix])=>!['/politiker','/statistik','/valloften'].includes(suffix)||suffix===current[0]).map(([suffix,label])=>`<a href="${base+suffix}"${suffix===current[0]?' aria-current="page"':''}>${label}</a>`).join('')}</nav>`+
@@ -168,14 +177,14 @@ async function casePage(db,id) {
    ${municipalities.map(m=>{
      const c=connections.find(c=>c.scb_kod===m.scb_kod && c.kommunens_beslut);
      const proposal=connections.find(c=>c.scb_kod===m.scb_kod && c.till_arende_id && !c.kommunens_beslut);
-     const info=c?link(casePath(c.till_arende_id),c.kommunens_beslut+' · '+c.till_diarienummer+', '+c.kommun_paragraf)+' · '+date(c.kommun_datum)+' · OGRANSKAD':'Uppgift saknas i insamlade källor'+(proposal?' · '+link(casePath(proposal.till_arende_id),'Läs yttrandet'):'');
+     const info=c?link(casePath(c.till_arende_id),c.kommunens_beslut+' · '+(c.till_diarienummer??'diarienummer saknas')+', '+(c.kommun_paragraf??'paragraf saknas'))+' · '+date(c.kommun_datum)+' · OGRANSKAD':'Uppgift saknas i insamlade källor'+(proposal?' · '+link(casePath(proposal.till_arende_id),'Läs yttrandet'):'');
      return `<tr><th scope="row">${esc(m.namn)}</th><td>${info}</td></tr>`;
    }).join('')}</tbody></table></section>` : '';
  const reciprocal=backlinks.length ? `<section id="samma"><h2>Samma avtal</h2>
-   ${backlinks.map(c=>`<article class="row"><p>${esc(c.beskrivning)}</p>${link(casePath(c.id),c.diarienummer+' · '+c.rubrik)}<br>${evidenceLink(c)}</article>`).join('')}</section>` : '';
+   ${backlinks.map(c=>`<article class="row"><p>${esc(c.beskrivning)}</p>${link(casePath(c.id),numbered(c.diarienummer,c.rubrik))}<br>${evidenceLink(c)}</article>`).join('')}</section>` : '';
  const anchors=[['beslut','Beslut'],['beskrivning','Ur ärendebeskrivningen',!!row.ur_arendebeskrivningen],['justering','Justering',adjustments.length>0],['forslag','Förslag'],['tidslinje','Beslutstidslinje'],['villkor','Villkor och kommunernas beslut',!!condition],['samma','Samma avtal',!!reciprocal],['kopplingar','Kopplingar mellan nivåer',connections.length>0],['dokument','Dokument och belägg']];
  const parent=regional?'/region':'/kommun';
- return {title:row.diarienummer+' · '+row.rubrik,active:parent,body:
+ return {title:numbered(row.diarienummer,row.rubrik),active:parent,body:
    crumbs([[parent,regional?'Landstingskollen':'Kommunkollen'],[areaPath(row),areaName(row)],[areaPath(row)+'/arenden','Ärenden']])+
    `<div class="case-layout"><aside class="guide"><div class="side">
    <h2>Beslutsuppgifter</h2><dl>${[['Organ',row.organ],['Datum',date(row.datum)],['Paragraf',row.paragraf],['Diarienummer',row.diarienummer]].map(([label,val])=>`<div><dt>${label}</dt><dd>${esc(val||missing)}</dd></div>`).join('')}</dl>
@@ -195,7 +204,7 @@ async function casePage(db,id) {
    ${condition}${reciprocal}
    ${connections.length?`<section id="kopplingar"><h2>Kopplingar mellan nivåer</h2>${connections.map(c=>`<article class="row"><strong>Belagd i dokument</strong><p>${esc(c.beskrivning)}</p>${c.till_arende_id?'Samma avtal · '+link(casePath(c.till_arende_id),areaName(c)+' · '+(c.till_diarienummer??'Ärende')):link(areaPath(c),areaName(c))} · ${evidenceLink(c)}</article>`).join('')}</section>`:''}
 
-   <section id="dokument"><h2>Dokument och belägg</h2><article class="row">${link(pageLink(row),row.dokument+' · '+pageLabel(row))}<p class="meta">Senast hämtad: ${row.hamtad_tid?date(row.hamtad_tid):'Uppgift saknas'}</p><p>${link(meetingPath(row.mote_id),'Visa mötet')}</p></article>
+   <section id="dokument"><h2>Dokument och belägg</h2><article class="row">${link(pageLink(row),row.dokument+' · '+pageLabel(row))}<p class="meta">Senast hämtad: ${row.hamtad_tid?date(row.hamtad_tid):'Uppgift saknas'}</p><p>${row.mote_id?link(meetingPath(row.mote_id),'Visa mötet'):'Möte: uppgift saknas'}</p></article>
    ${sourcedProposals.map(p=>`<article class="row">${link(pageLink(p),p.titel+' · '+pageLabel(p))}<p class="meta">Senast hämtad: ${p.hamtad_tid?date(p.hamtad_tid):'Uppgift saknas'}</p>${p.mote_id?`<p>${link(meetingPath(p.mote_id),'Visa mötet')}</p>`:''}</article>`).join('')}</section></div></div>`};
 }
 
@@ -230,6 +239,7 @@ async function saveSourceCopy(request,env,url,id) {
  if (request.method!=='POST') return new Response(null,{status:405,headers:{Allow:'POST'}});
  if (request.headers.get('origin')!==url.origin) return new Response('Begäran måste komma från sajten.',{status:403});
  const {sources,origin,page}=sourceSettings.copies;
+ try {id=decodeURIComponent(id);} catch {return new Response('Okänd källa.',{status:404});}
  const [doc]=await query(env.DB,`SELECT id,url_original FROM dokument
    WHERE id=? AND kalla_id IN (${sources.map(()=>'?').join(',')}) AND doktyp='PROTOKOLL'`,id,...sources);
  if (!doc || new URL(doc.url_original).origin!==origin) return new Response('Okänd källa.',{status:404});
@@ -345,7 +355,7 @@ async function route(request,env) {
      const area=records[0]||(proposed[0]&&(await query(db,'SELECT * FROM omrade WHERE scb_kod=?',proposed[0].omrade_kod))[0]);
      view={title:meeting.organ+' · '+date(meeting.datum),active:meeting.niva==='REGION'?'/region':'/kommun',
      body:(area?crumbs([[areaPath(area),areaName(area)],[areaPath(area)+'/moten','Möten']]):'')+heading('Möte',meeting.organ,date(meeting.datum))+
-     `<p>${link(meeting.kallelse_url,meetingArchive(meeting))}</p><section><h2>Ärenden i piloturvalet</h2>${[...records,...proposed.map(withProposalSource)].map(r=>caseCard(r)).join('')||box('Inga poster ännu')}</section>`};
+     `<p>${meeting.kallelse_url?link(meeting.kallelse_url,meetingArchive(meeting)):'Länk till möteshandlingar: uppgift saknas'}</p><section><h2>Ärenden i piloturvalet</h2>${[...records,...proposed.map(withProposalSource)].map(r=>caseCard(r)).join('')||box('Inga poster ännu')}</section>`};
    }
  }
  if(view) return shell(view.title,view.body,path,200,view.active);
