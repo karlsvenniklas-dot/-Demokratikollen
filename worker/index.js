@@ -85,7 +85,9 @@ const sourceList = sources => sources.length ? sources.map(s=>{
  Undersidor kartlagda: ${esc(sections)}<br>Ärenden inlagda: ${s.antal_arenden??0} (beslutskälla)${s.antal_forslag?`<br>Används som belägg i: ${s.antal_forslag} ärenden (förslag till beslut)`:''}${sourceSettings.unmapped.includes(s.id)?'<br>Nämnder, förtroendevalda och budget: inte kartlagda.':''}${s.antal_nationella?` · Nationella dokument inlagda: ${s.antal_nationella}`:''}</p>
  <p class="meta">Senast kontrollerad: ${s.senast_kontrollerad?date(s.senast_kontrollerad):'Uppgift saknas'} · Senast lyckade hämtning: ${s.senast_lyckad?date(s.senast_lyckad):'Uppgift saknas'}</p></article>`;
 }).join('') : box(noData,'Källor för området saknas i registret.');
-const areaList=(rows,id,title)=>`<section data-area-group><h2>${title}</h2><ul class="areas" id="${id}">${rows.map(r=>`<li data-name="${esc(areaName(r)+' '+r.scb_kod)}">${startLink(areaPath(r),areaName(r),'pin')}</li>`).join('')}</ul></section>`;
+// Listan #ovriga döljer kartnålen i style.css, så den skrivs inte ut där (290 ikoner, cirka 90 kB).
+const areaLink=(r,pin)=>pin?startLink(areaPath(r),areaName(r),'pin'):`<a class="with-icon" href="${esc(areaPath(r))}">${esc(areaName(r))}</a>`;
+const areaList=(rows,id,title)=>`<section data-area-group><h2>${title}</h2><ul class="areas" id="${id}">${rows.map(r=>`<li data-name="${esc(areaName(r)+' '+r.scb_kod)}">${areaLink(r,id!=='ovriga')}</li>`).join('')}</ul></section>`;
 async function listPage(db,level){
  const rows=await query(db,'SELECT * FROM omrade WHERE niva=?',level);
  rows.sort((a,b)=>areaName(a).localeCompare(areaName(b),'sv'));
@@ -210,6 +212,29 @@ async function casePage(db,id) {
    ${sourcedProposals.map(p=>`<article class="row">${link(pageLink(p),p.titel+' · '+pageLabel(p))}<p class="meta">Senast hämtad: ${p.hamtad_tid?date(p.hamtad_tid):'Uppgift saknas'}</p>${p.mote_id?`<p>${link(meetingPath(p.mote_id),'Visa mötet')}</p>`:''}</article>`).join('')}</section></div></div>`};
 }
 
+// Statiska filer. Versionsnumret i adressen är en kontrollsumma av innehållet (FNV-1a, 32 bitar)
+// som räknas ut när modulen laddas, så att det ändras med innehållet och filen kan sparas länge.
+const checksum = text => { let h=0x811c9dc5; for (let i=0;i<text.length;i++) { h^=text.charCodeAt(i); h=Math.imul(h,0x01000193); } return (h>>>0).toString(36); };
+const assets = {
+  '/stil.css': {type:'text/css; charset=utf-8', body:STYLE},
+  '/sida.js': {type:'application/javascript; charset=utf-8', body:CLIENT},
+  // Egen CSP om filen öppnas direkt. Bilden behöver varken skript, stilmallar eller externa resurser.
+  '/stadssiluett.svg': {type:'image/svg+xml; charset=utf-8', body:skyline(), csp:"default-src 'none'"},
+};
+for (const asset of Object.values(assets)) asset.version = checksum(asset.body);
+const assetUrl = path => path+'?v='+assets[path].version;
+function staticFile(path,url) {
+  // Projektet har ingen ikonfil. Ett tomt svar i stället för en 404-sida i HTML.
+  if (path==='/favicon.ico') return new Response(null,{status:204,headers:{'cache-control':'public, max-age=86400','x-content-type-options':'nosniff'}});
+  const asset = assets[path];
+  if (!asset) return null;
+  // Lång cache bara när adressen har aktuellt versionsnummer.
+  const cache = url.searchParams.get('v')===asset.version ? 'public, max-age=31536000, immutable' : 'private, max-age=300';
+  const headers={'content-type':asset.type,'cache-control':cache,'x-content-type-options':'nosniff'};
+  if (asset.csp) headers['content-security-policy']=asset.csp;
+  return new Response(asset.body,{headers});
+}
+
 const SCB_URL = 'https://www.scb.se/hitta-statistik/regional-statistik-och-kartor/regionala-indelningar/lan-och-kommuner/lan-och-kommuner-i-kodnummerordning/';
 const API = 'https://data.riksdagen.se/dokumentlista/?avd=dokument&sz=1&utformat=json';
 async function checkRiksdagen(db) {
@@ -282,7 +307,7 @@ async function route(request,env) {
  const url=new URL(request.url);
  const path=url.pathname.replace(/\/+$/,'') || '/';
  const db=env.DB;
- if (path==='/stil.css' || path==='/sida.js') return new Response(path==='/stil.css'?STYLE:CLIENT,{headers:{'content-type':path==='/stil.css'?'text/css; charset=utf-8':'application/javascript; charset=utf-8','cache-control':'private, max-age=300','x-content-type-options':'nosniff'}});
+ const file=staticFile(path,url); if (file) return file;
  if (path.startsWith('/api/kallkopia/')) return saveSourceCopy(request,env,url,path.slice('/api/kallkopia/'.length));
  if (path.startsWith('/api/ingest')) return Response.json({enabled:false},{status:404});
  if (path==='/api/riksdagsimport' && request.method==='POST') {
