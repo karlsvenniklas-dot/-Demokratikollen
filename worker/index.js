@@ -8,7 +8,14 @@ const noData = 'Ingen insamling ännu';
 const missing = 'Uppgift saknas i offentlig källa';
 const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 const link = (url, label) => `<a href="${esc(url)}">${esc(label)}</a>`;
-const date = value => value ? new Intl.DateTimeFormat('sv-SE',{dateStyle:'medium',timeZone:'Europe/Stockholm'}).format(new Date(value)) : missing;
+// Date gör om 2026 till 1 januari och 30 februari till 2 mars. Sådana värden visas som oklara.
+function formatDate(value,options) {
+ const day=String(value).slice(0,10);
+ const parsed=new Date(value),calendar=new Date(day);
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(day)||isNaN(parsed)||isNaN(calendar)||calendar.toISOString().slice(0,10)!==day)return 'Oklart datum';
+ return new Intl.DateTimeFormat('sv-SE',{...options,timeZone:'Europe/Stockholm'}).format(parsed);
+}
+const date = value => value ? formatDate(value,{dateStyle:'medium'}) : missing;
 const pageLink = (row,page=row.sida) => `${row.url_original}#page=${page}`;
 function pageLabel(row) {
  const printed=row.tryckt_sida
@@ -20,18 +27,48 @@ const evidenceLink = row => startLink(pageLink(row),pageLabel(row),'document');
 function originalText(row,title) {
  return row.ordalydelse ? `<h3>${esc(title)}</h3><blockquote>${esc(row.ordalydelse)}</blockquote><p class="meta">${esc(row.textmetod)} · ${evidenceLink(row)}</p>` : '';
 }
+const numbered = (number,title) => number ? number+' · '+title : title;
 const areaName = row => row.niva === 'REGION' && row.slug === 'halland' ? 'Region Halland' : row.namn;
+// Id kan innehålla tecken som #, ? och %. Länkar kodas, och route avkodar dem.
+const casePath = id => '/arende/'+encodeURIComponent(id);
+const meetingPath = id => '/mote/'+encodeURIComponent(id);
 const areaPath = row => `/${row.niva === 'REGION' ? 'region' : 'kommun'}/${encodeURIComponent(row.slug)}`;
 const query = async (db, sql, ...values) => (await db.prepare(sql).bind(...values).all()).results;
 
+// Flera belägg på samma sida ger en rad: det första (lägst id) visas, de övriga är sökbara.
 const caseSelect = `SELECT a.id,a.rubrik,a.protokollrubrik,a.diarienummer,o.namn AS organ,o.niva,o.omrade_kod,
-  h.id AS handelse_id,h.datum,h.paragraf,h.sida,h.granskningsstatus,d.url_original,d.titel AS dokument,d.doktyp,d.mote_id,d.hamtad_tid,g.namn,g.slug,
-  CASE WHEN b.justerat=1 THEN 'Justerat beslut' WHEN b.justerat=0 THEN 'Preliminärt beslut' ELSE 'Under beredning' END AS process,
-  a.ur_arendebeskrivningen,b.villkor_ordagrant,b.text AS beslutstext,e.ordalydelse,e.textmetod,e.tryckt_sida,e.tryckt_slutsida
+  h.id AS handelse_id,h.handelsetyp,h.datum,h.paragraf,h.sida,h.granskningsstatus,d.url_original,d.titel AS dokument,d.doktyp,d.mote_id,d.hamtad_tid,g.namn,g.slug,
+  CASE WHEN h.handelsetyp='FORSLAG' THEN 'Förslag till beslut' WHEN b.justerat=1 THEN 'Justerat beslut' WHEN b.justerat=0 THEN 'Preliminärt beslut' ELSE 'Under beredning' END AS process,
+  a.ur_arendebeskrivningen,b.villkor_ordagrant,b.text AS beslutstext,e.ordalydelse,e.textmetod,e.tryckt_sida,e.tryckt_slutsida,
+  (SELECT group_concat(x.ordalydelse,' … ') FROM belagg x WHERE x.objekt_typ='BESLUT' AND x.objekt_id=b.id AND x.dokument_id=d.id AND x.sida=h.sida AND x.id<>e.id) AS ovrig_ordalydelse
   FROM arende a JOIN organ o ON o.id=a.organ_id JOIN omrade g ON o.omrade_kod=g.scb_kod
   JOIN arendehandelse h ON h.arende_id=a.id JOIN dokument d ON d.id=h.dokument_id
   LEFT JOIN beslut b ON b.handelse_id=h.id
-  LEFT JOIN belagg e ON e.objekt_typ='BESLUT' AND e.objekt_id=b.id AND e.dokument_id=d.id AND e.sida=h.sida`;
+  LEFT JOIN belagg e ON e.id=(SELECT min(x.id) FROM belagg x WHERE x.objekt_typ='BESLUT' AND x.objekt_id=b.id AND x.dokument_id=d.id AND x.sida=h.sida)`;
+// I vyer som hämtar förslagen separat ska deras händelser inte räknas igen.
+const nonProposalSelect=caseSelect+` WHERE h.handelsetyp IS NOT 'FORSLAG'`;
+// Listor över ärenden visar varje ärende en gång, med samma händelse som ärendesidan: den senaste.
+const latestEvent = `h.id=(SELECT x.id FROM arendehandelse x WHERE x.arende_id=a.id ORDER BY x.datum DESC,x.id DESC LIMIT 1)`;
+
+// Uppgifter om enskilda källor som i dag står i koden. Samlade här så att de kan flyttas
+// till tabellerna kalla och organ när en migrering görs. Ändra bara efter offentlig källa.
+const sourceSettings = {
+ // Källor där nämnder, förtroendevalda och budget inte är kartlagda.
+ unmapped: ['laholm','laholm-ks'],
+ // Manuell hämtning av källkopior: område, källor och den enda tillåtna adressen.
+ copies: {slug:'laholm', sources:['laholm','laholm-ks'], origin:'https://laholm.se', page:'/kommun/laholm/kallor#kallkopior'},
+ // Organets namn i genomsökningsloggen, efter källans id. Första träffen gäller.
+ searchLogOrgan: [[id=>id.endsWith('-ks'),'Kommunstyrelsen'],[id=>id.endsWith('-sn'),'Socialnämnden'],
+  [id=>id==='kungsbacka-vo','Nämnden för Vård & Omsorg'],[id=>id==='hylte-kf','Omsorgsnämnden'],[()=>true,'Kommunfullmäktige']],
+ // Länktext till möteshandlingar, efter mötets id-prefix.
+ meetingArchive: [['kungsbacka-','Kungsbackas protokollarkiv'],['varberg-','Varbergs protokollarkiv'],['falkenberg-','Falkenbergs protokollarkiv'],
+  ['halmstad-','Halmstads protokollarkiv'],['laholm-','Laholms protokollarkiv']],
+ meetingArchiveRegion: 'Mötessida och handlingar hos Region Halland',
+ meetingArchiveOther: 'Mötessida och kallelse hos Hylte kommun',
+};
+const searchLogOrgan = id => sourceSettings.searchLogOrgan.find(([test])=>test(id))[1];
+const meetingArchive = meeting => sourceSettings.meetingArchive.find(([prefix])=>meeting.id.startsWith(prefix))?.[1]
+ ?? (meeting.niva==='REGION' ? sourceSettings.meetingArchiveRegion : sourceSettings.meetingArchiveOther);
 
 const updateText = 'Pilotmaterial läggs in manuellt från offentliga källor. Schemalagd insamling är inte aktiverad.';
 const sourceEvidence = Object.create(null);
@@ -47,10 +84,12 @@ const sourceList = sources => sources.length ? sources.map(s=>{
  const [address,sections]=sourceEvidence[s.id]??['Uppgift saknas','Uppgift saknas'];
  return `<article class="row source"><h3>${s.kraver_inloggning?esc(s.namn):link(s.url,s.namn)}</h3><p class="meta">Underlag: ${esc(s.ursprung)}</p>
  <p class="meta">Adress svarar: ${s.kraver_inloggning?'Kräver inloggning. Används inte':esc(address)}<br>
- Undersidor kartlagda: ${esc(sections)}<br>Ärenden inlagda: ${s.antal_arenden??0} (beslutskälla)${s.antal_forslag?`<br>Används som belägg i: ${s.antal_forslag} ärenden (förslag till beslut)`:''}${s.id==='laholm'||s.id==='laholm-ks'?'<br>Nämnder, förtroendevalda och budget: inte kartlagda.':''}${s.antal_nationella?` · Nationella dokument inlagda: ${s.antal_nationella}`:''}</p>
+ Undersidor kartlagda: ${esc(sections)}<br>Ärenden inlagda: ${s.antal_arenden??0} (beslutskälla)${s.antal_forslag?`<br>Används som belägg i: ${s.antal_forslag} ärenden (förslag till beslut)`:''}${sourceSettings.unmapped.includes(s.id)?'<br>Nämnder, förtroendevalda och budget: inte kartlagda.':''}${s.antal_nationella?` · Nationella dokument inlagda: ${s.antal_nationella}`:''}</p>
  <p class="meta">Senast kontrollerad: ${s.senast_kontrollerad?date(s.senast_kontrollerad):'Uppgift saknas'} · Senast lyckade hämtning: ${s.senast_lyckad?date(s.senast_lyckad):'Uppgift saknas'}</p></article>`;
 }).join('') : box(noData,'Källor för området saknas i registret.');
-const areaList=(rows,id,title)=>`<section data-area-group><h2>${title}</h2><ul class="areas" id="${id}">${rows.map(r=>`<li data-name="${esc(areaName(r)+' '+r.scb_kod)}">${startLink(areaPath(r),areaName(r),'pin')}</li>`).join('')}</ul></section>`;
+// Listan #ovriga döljer kartnålen i style.css, så den skrivs inte ut där (290 ikoner, cirka 90 kB).
+const areaLink=(r,pin)=>pin?startLink(areaPath(r),areaName(r),'pin'):`<a class="with-icon" href="${esc(areaPath(r))}">${esc(areaName(r))}</a>`;
+const areaList=(rows,id,title)=>`<section data-area-group><h2>${title}</h2><ul class="areas" id="${id}">${rows.map(r=>`<li data-name="${esc(areaName(r)+' '+r.scb_kod)}">${areaLink(r,id!=='ovriga')}</li>`).join('')}</ul></section>`;
 async function listPage(db,level){
  const rows=await query(db,'SELECT * FROM omrade WHERE niva=?',level);
  rows.sort((a,b)=>areaName(a).localeCompare(areaName(b),'sv'));
@@ -64,37 +103,42 @@ async function listPage(db,level){
   areaList(rows.filter(r=>!r.aktiv),'ovriga',regional?'Övriga län · Ingen insamling ännu':'Övriga kommuner · Ingen insamling ännu');
 }
 async function areaPage(db, level, slug, tab) {
+  // Okänd flik ger 404 innan databasen frågas.
+  const nav = [['','Översikt'],['/moten','Möten'],['/arenden','Ärenden'],['/beslutstidslinje','Beslutstidslinje'],['/politiker','Politiker'],['/statistik','Statistik'],['/valloften','Vallöften'],['/kallor','Källor']];
+  if (!nav.some(([suffix])=>suffix===(tab?'/'+tab:''))) return null;
   const [area] = await query(db,'SELECT * FROM omrade WHERE niva=? AND slug=?',level,slug);
   if (!area) return null;
   const title = areaName(area);
   if(!area.aktiv)return {title,body:crumbs([[level==='REGION'?'/region':'/kommun',level==='REGION'?'Landstingskollen':'Kommunkollen']])+heading('Områdesregister',title)+box(noData,`Demokratikollen har inte samlat in uppgifter för ${title}. Det betyder inte att inget har hänt.`)};
-  const sources = await query(db,sourceCounts+' WHERE k.omrade_kod=? ORDER BY k.namn',area.scb_kod);
-  const [cases, meetings, related, searches, originals] = await Promise.all([
-    query(db,caseSelect+' WHERE o.omrade_kod=? ORDER BY h.datum DESC,h.id LIMIT 50',area.scb_kod),
-    query(db,'SELECT m.id,m.datum,o.namn FROM mote m JOIN organ o ON o.id=m.organ_id WHERE o.omrade_kod=? ORDER BY m.datum DESC LIMIT 50',area.scb_kod),
-    query(db,`SELECT a.id,a.diarienummer,a.rubrik,t.id AS target,t.diarienummer AS kommun_dnr,g.namn
+  // Bara det som fliken visar hämtas.
+  const overview=!tab;
+  const [sources, cases, latestCases, meetings, related, searches, originals] = await Promise.all([
+    overview||tab==='kallor' ? query(db,sourceCounts+' WHERE k.omrade_kod=? ORDER BY k.namn',area.scb_kod) : [],
+    tab==='beslutstidslinje' ? query(db,nonProposalSelect+' AND o.omrade_kod=? ORDER BY h.datum DESC,h.id LIMIT 50',area.scb_kod) : [],
+    overview||tab==='arenden' ? query(db,caseSelect+' WHERE o.omrade_kod=? AND '+latestEvent+' ORDER BY h.datum DESC,h.id LIMIT 50',area.scb_kod) : [],
+    tab==='moten' ? query(db,'SELECT m.id,m.datum,o.namn FROM mote m JOIN organ o ON o.id=m.organ_id WHERE o.omrade_kod=? ORDER BY m.datum DESC LIMIT 50',area.scb_kod) : [],
+    overview ? query(db,`SELECT a.id,a.diarienummer,a.rubrik,t.id AS target,t.diarienummer AS kommun_dnr,g.namn
       FROM arende_koppling k JOIN arende a ON a.id=k.arende_id JOIN organ o ON o.id=a.organ_id
       JOIN arende t ON t.id=k.till_arende_id JOIN omrade g ON g.scb_kod=k.till_omrade_kod
-      WHERE o.omrade_kod=? AND o.niva='REGION' AND g.niva='KOMMUN' ORDER BY g.namn,a.diarienummer`,area.scb_kod),
+      WHERE o.omrade_kod=? AND o.niva='REGION' AND g.niva='KOMMUN' ORDER BY g.namn,a.diarienummer`,area.scb_kod) : [],
     tab==='kallor' ? query(db,`SELECT l.* FROM protokollsokning l JOIN kalla k ON k.id=l.kalla_id
       WHERE k.omrade_kod=? ORDER BY l.motesdatum`,area.scb_kod) : [],
-    tab==='kallor' && slug==='laholm' ? query(db,`SELECT d.id,d.titel,
-      (SELECT max(h.hamtad_tid) FROM protokollhamtning h WHERE h.url=d.url_original) AS hamtad
+    tab==='kallor' && slug===sourceSettings.copies.slug ? query(db,`SELECT d.id,d.titel,
+      (SELECT h.hamtad_tid FROM protokollhamtning h WHERE h.url=d.url_original
+        ORDER BY julianday(h.hamtad_tid) DESC,h.hamtad_tid DESC LIMIT 1) AS hamtad
       FROM dokument d JOIN kalla k ON k.id=d.kalla_id WHERE k.omrade_kod=? ORDER BY d.datum`,area.scb_kod) : []
   ]);
   const base = areaPath(area);
-  const nav = [['','Översikt'],['/moten','Möten'],['/arenden','Ärenden'],['/beslutstidslinje','Beslutstidslinje'],['/politiker','Politiker'],['/statistik','Statistik'],['/valloften','Vallöften'],['/kallor','Källor']];
-  if (!nav.some(([suffix])=>suffix===(tab?'/'+tab:''))) return null;
   const sourcesPanel = '<section><h2>Offentliga källor</h2>'+sourceList(sources)+'</section>';
   const content = {
-    moten: meetings.length ? meetings.map(m=>`<article class="row"><h3>${link('/mote/'+m.id,m.namn)}</h3><p>${date(m.datum)}</p></article>`).join('') : box(noData,'Möten och protokoll har ännu inte lagts in.'),
-    arenden: cases.length ? cases.map(r=>caseCard(r)).join('') : box(noData,'Ärenden har ännu inte lagts in.'),
+    moten: meetings.length ? meetings.map(m=>`<article class="row"><h3>${link(meetingPath(m.id),m.namn)}</h3><p>${date(m.datum)}</p></article>`).join('') : box(noData,'Möten och protokoll har ännu inte lagts in.'),
+    arenden: latestCases.length ? latestCases.map(r=>caseCard(r)).join('') : box(noData,'Ärenden har ännu inte lagts in.'),
     beslutstidslinje: cases.length ? `<div class="timeline">${[...cases].reverse().map(r=>caseCard(r)).join('')}</div>` : box(noData,'Beslut har ännu inte lagts in.'),
     politiker: box(missing,'Inga politikerprofiler har lagts in.'),
     statistik: box(missing,'Det finns ännu inget tillräckligt granskat underlag för statistik.'),
     valloften: box(missing,'Inga källbelagda vallöften har lagts in.'),
     kallor: (searches.length?`<nav class="tabs">${link('#genomsokning','Genomsökningslogg')}${originals.length?link('#kallkopior','Källkopior'):''}</nav>`:'')+sourcesPanel+(originals.length?`<section id="kallkopior"><h2>Manuell hämtning av källkopior</h2><p>Varje hämtning sparar PDF-filen och hämtningstiden. Dokumentets granskningsstatus påverkas inte.</p>
-      ${originals.map(d=>`<article class="row"><h3>${esc(d.titel)}</h3><p>Senast hämtad: ${esc(d.hamtad??'uppgift saknas')}</p><form action="/api/kallkopia/${encodeURIComponent(d.id)}" method="post"><button>Hämta källkopia</button></form></article>`).join('')}</section>`:'')+(searches.length?`<section id="genomsokning"><h2>Genomsökningslogg</h2><p>Genomgången avser patientnämndens avtal och utskrivningsöverenskommelsen för 2027.</p>${searches.map(l=>`<article class="row"><h3>${link(l.url,(l.kalla_id.endsWith('-ks')?'Kommunstyrelsen':l.kalla_id.endsWith('-sn')?'Socialnämnden':l.kalla_id==='kungsbacka-vo'?'Nämnden för Vård & Omsorg':l.kalla_id==='hylte-kf'?'Omsorgsnämnden':'Kommunfullmäktige')+' · '+date(l.motesdatum))}</h3><p>${esc(l.metod)} · tid: ${esc(l.soktid??'uppgift saknas')}</p><p>${esc(l.resultat)}</p></article>`).join('')}</section>`:''),
+      ${originals.map(d=>`<article class="row"><h3>${esc(d.titel)}</h3><p>Senast hämtad: ${esc(d.hamtad??'uppgift saknas')}</p><form action="/api/kallkopia/${encodeURIComponent(d.id)}" method="post"><button>Hämta källkopia</button></form></article>`).join('')}</section>`:'')+(searches.length?`<section id="genomsokning"><h2>Genomsökningslogg</h2><p>Genomgången avser patientnämndens avtal och utskrivningsöverenskommelsen för 2027.</p>${searches.map(l=>`<article class="row"><h3>${link(l.url,searchLogOrgan(l.kalla_id)+' · '+date(l.motesdatum))}</h3><p>${esc(l.metod)} · tid: ${esc(l.soktid??'uppgift saknas')}</p><p>${esc(l.resultat)}</p></article>`).join('')}</section>`:''),
   };
   const current=nav.find(([suffix])=>suffix===(tab?'/'+tab:''));
   const part=level==='REGION'?'Landstingskollen':'Kommunkollen';
@@ -103,7 +147,7 @@ async function areaPage(db, level, slug, tab) {
     if(!byContract.has(item.id))byContract.set(item.id,[]);
     byContract.get(item.id).push(item);
   }
-  const links=Array.from(byContract.values(),items=>`<article class="row"><p class="eyebrow">Samma avtal</p><h3>${link('/arende/'+items[0].id,items[0].diarienummer+' · '+items[0].rubrik)}</h3><div class="tools">${items.map(item=>link('/arende/'+item.target,item.namn+' '+item.kommun_dnr)).join('')}</div></article>`).join('');
+  const links=Array.from(byContract.values(),items=>`<article class="row"><p class="eyebrow">Samma avtal</p><h3>${link(casePath(items[0].id),numbered(items[0].diarienummer,items[0].rubrik))}</h3><div class="tools">${items.map(item=>link(casePath(item.target),item.namn+' '+(item.kommun_dnr??'(diarienummer saknas)'))).join('')}</div></article>`).join('');
   return {title:tab?current[1]+' · '+title:title,body:crumbs([[level==='REGION'?'/region':'/kommun',part]])+
     `<div class="section-title area-title"><h1>${esc(title)}</h1>${startLink('/sok?omrade='+area.scb_kod,'Sök i området','search')}</div>
     <nav class="tabs" aria-label="Områdets sidor">${nav.filter(([suffix])=>!['/politiker','/statistik','/valloften'].includes(suffix)||suffix===current[0]).map(([suffix,label])=>`<a href="${base+suffix}"${suffix===current[0]?' aria-current="page"':''}>${label}</a>`).join('')}</nav>`+
@@ -119,9 +163,9 @@ async function casePage(db,id) {
    query(db,`SELECT f.*,e.ordalydelse,e.textmetod,e.tryckt_sida,e.tryckt_slutsida,d.url_original,d.datum AS källdatum,d.titel,d.doktyp,d.mote_id,m.datum AS motesdatum,d.hamtad_tid
      FROM forslag f JOIN arendehandelse h ON h.id=f.handelse_id
      JOIN dokument d ON d.id=COALESCE(f.dokument_id,h.dokument_id) LEFT JOIN mote m ON m.id=d.mote_id
-     LEFT JOIN belagg e ON e.objekt_id=f.id AND e.objekt_typ='FORSLAG' AND e.dokument_id=d.id AND e.sida=f.sida
+     LEFT JOIN belagg e ON e.id=(SELECT min(x.id) FROM belagg x WHERE x.objekt_typ='FORSLAG' AND x.objekt_id=f.id AND x.dokument_id=d.id AND x.sida=f.sida)
      WHERE h.arende_id=? ORDER BY h.datum,f.id`,id),
-   query(db,'SELECT k.kommunens_beslut, th.datum AS kommun_datum, th.paragraf AS kommun_paragraf, k.beskrivning, k.till_arende_id, target.diarienummer AS till_diarienummer, g.*, d.url_original, b.sida,b.tryckt_sida,b.tryckt_slutsida FROM arende_koppling k JOIN omrade g ON g.scb_kod=k.till_omrade_kod LEFT JOIN arende target ON target.id=k.till_arende_id LEFT JOIN arendehandelse th ON th.arende_id=target.id AND th.handelsetyp=\'BESLUT\' JOIN belagg b ON b.id=k.belagg_id JOIN dokument d ON d.id=b.dokument_id WHERE k.arende_id=?',id),
+   query(db,'SELECT k.kommunens_beslut, th.datum AS kommun_datum, th.paragraf AS kommun_paragraf, k.beskrivning, k.till_arende_id, target.diarienummer AS till_diarienummer, g.*, d.url_original, b.sida,b.tryckt_sida,b.tryckt_slutsida FROM arende_koppling k JOIN omrade g ON g.scb_kod=k.till_omrade_kod LEFT JOIN arende target ON target.id=k.till_arende_id LEFT JOIN arendehandelse th ON th.id=(SELECT x.id FROM arendehandelse x WHERE x.arende_id=target.id AND x.handelsetyp=\'BESLUT\' ORDER BY x.datum DESC,x.id DESC LIMIT 1) JOIN belagg b ON b.id=k.belagg_id JOIN dokument d ON d.id=b.dokument_id WHERE k.arende_id=?',id),
    query(db,'SELECT a.id,a.diarienummer,a.rubrik,k.beskrivning,d.url_original,b.sida,b.tryckt_sida,b.tryckt_slutsida FROM arende_koppling k JOIN arende a ON a.id=k.arende_id JOIN belagg b ON b.id=k.belagg_id JOIN dokument d ON d.id=b.dokument_id WHERE k.till_arende_id=?',id),
    row.villkor_ordagrant ? query(db,"SELECT namn,scb_kod FROM omrade WHERE niva='KOMMUN' AND foralder_kod=? ORDER BY namn",row.omrade_kod) : [],
    query(db,`SELECT j.*,d.url_original FROM protokolljustering j JOIN dokument d ON d.id=j.dokument_id WHERE d.mote_id=? ORDER BY pdf_sida`,row.mote_id)
@@ -132,32 +176,31 @@ async function casePage(db,id) {
    ...p,datum:p.motesdatum,organ:p.organ_namn,
    process:'Förslag till beslut',granskningsstatus:'OGRANSKAD'
  }));
- const timeline=[...proposalEvents,...rows].sort((a,b)=>a.datum.localeCompare(b.datum));
- const statusNotes='<p class="meta">Justerat beslut betyder att protokollet är justerat. Ogranskad betyder att mänsklig granskning av uppgifterna återstår.</p>';
+ const timeline=[...proposalEvents,...rows.filter(r=>r.handelsetyp!=='FORSLAG')].sort((a,b)=>a.datum.localeCompare(b.datum));
  const condition=row.villkor_ordagrant ? `<section id="villkor"><h2>Villkor och kommunernas beslut</h2><blockquote>${esc(row.villkor_ordagrant)}</blockquote>
    <p>${evidenceLink(row)}</p><p>Om kommunens beslut uppfyller regionens villkor bedöms inte här.</p>
    <table><thead><tr><th scope="col">Kommun</th><th scope="col">Kommunens beslut</th></tr></thead><tbody>
    ${municipalities.map(m=>{
      const c=connections.find(c=>c.scb_kod===m.scb_kod && c.kommunens_beslut);
      const proposal=connections.find(c=>c.scb_kod===m.scb_kod && c.till_arende_id && !c.kommunens_beslut);
-     const info=c?link('/arende/'+c.till_arende_id,c.kommunens_beslut+' · '+c.till_diarienummer+', '+c.kommun_paragraf)+' · '+date(c.kommun_datum)+' · OGRANSKAD':'Uppgift saknas i insamlade källor'+(proposal?' · '+link('/arende/'+proposal.till_arende_id,'Läs yttrandet'):'');
+     const info=c?link(casePath(c.till_arende_id),c.kommunens_beslut+' · '+(c.till_diarienummer??'diarienummer saknas')+', '+(c.kommun_paragraf??'paragraf saknas'))+' · '+date(c.kommun_datum)+' · OGRANSKAD':'Uppgift saknas i insamlade källor'+(proposal?' · '+link(casePath(proposal.till_arende_id),'Läs yttrandet'):'');
      return `<tr><th scope="row">${esc(m.namn)}</th><td>${info}</td></tr>`;
    }).join('')}</tbody></table></section>` : '';
  const reciprocal=backlinks.length ? `<section id="samma"><h2>Samma avtal</h2>
-   ${backlinks.map(c=>`<article class="row"><p>${esc(c.beskrivning)}</p>${link('/arende/'+c.id,c.diarienummer+' · '+c.rubrik)}<br>${evidenceLink(c)}</article>`).join('')}</section>` : '';
+   ${backlinks.map(c=>`<article class="row"><p>${esc(c.beskrivning)}</p>${link(casePath(c.id),numbered(c.diarienummer,c.rubrik))}<br>${evidenceLink(c)}</article>`).join('')}</section>` : '';
  const anchors=[['beslut','Beslut'],['beskrivning','Ur ärendebeskrivningen',!!row.ur_arendebeskrivningen],['justering','Justering',adjustments.length>0],['forslag','Förslag'],['tidslinje','Beslutstidslinje'],['villkor','Villkor och kommunernas beslut',!!condition],['samma','Samma avtal',!!reciprocal],['kopplingar','Kopplingar mellan nivåer',connections.length>0],['dokument','Dokument och belägg']];
  const parent=regional?'/region':'/kommun';
- return {title:row.diarienummer+' · '+row.rubrik,active:parent,body:
+ return {title:numbered(row.diarienummer,row.rubrik),active:parent,body:
    crumbs([[parent,regional?'Landstingskollen':'Kommunkollen'],[areaPath(row),areaName(row)],[areaPath(row)+'/arenden','Ärenden']])+
-   `<div class="case-layout"><aside class="guide"><div class="side">
-   <h2>Beslutsuppgifter</h2><dl>${[['Organ',row.organ],['Datum',date(row.datum)],['Paragraf',row.paragraf],['Diarienummer',row.diarienummer]].map(([label,val])=>`<div><dt>${label}</dt><dd>${esc(val||missing)}</dd></div>`).join('')}</dl>
+   `<div class="case-layout"><div class="case-heading"><p class="eyebrow">${esc(areaName(row))} · ${esc(row.diarienummer||missing)}</p>
+   <h1>${esc(row.rubrik)}</h1>${statusLabel(row)}${statusNote(row)}
+   ${row.protokollrubrik?`<p><strong>Protokollets rubrik:</strong> ${esc(row.protokollrubrik)}</p>`:''}
+   <div class="tools">${auditLink(id)}${watch(id,row.rubrik)}<button class="secondary" type="button" hidden data-js data-copy>${icon('link')}Kopiera länk</button><button type="button" class="secondary" hidden data-js data-print>${icon('print')}Skriv ut</button><form action="${esc(casePath(id))}" method="get"><button class="secondary" name="blad" value="1">${icon('document')}Hämta granskningsblad</button></form>${link('/rattelser?arende='+encodeURIComponent(id),'Notera fel')}</div><label data-address hidden>Markera och kopiera ärendelänken<input readonly></label></div>
+   <aside class="guide"><div class="side">
+   <h2>${row.handelsetyp==='FORSLAG'?'Förslagsuppgifter':'Beslutsuppgifter'}</h2><dl>${[['Organ',row.organ],['Datum',date(row.datum)],['Paragraf',row.paragraf],['Diarienummer',row.diarienummer]].map(([label,val])=>`<div><dt>${label}</dt><dd>${esc(val||missing)}</dd></div>`).join('')}</dl>
    ${evidenceLink(row)}
    <nav aria-label="I ärendet">${anchors.filter(([,label,show=true])=>show).map(([id,label])=>link('#'+id,label)).join('')}</nav>
    </div></aside>
-   <div class="case-heading"><p class="eyebrow">${esc(areaName(row))} · ${esc(row.diarienummer||missing)}</p>
-   <h1>${esc(row.rubrik)}</h1>${statusLabel(row)}${statusNotes}
-   ${row.protokollrubrik?`<p><strong>Protokollets rubrik:</strong> ${esc(row.protokollrubrik)}</p>`:''}
-   <div class="tools">${auditLink(id)}${watch(id,row.rubrik)}<button class="secondary" type="button" data-copy>${icon('link')}Kopiera länk</button><button type="button" class="secondary" data-print>${icon('print')}Skriv ut</button><form action="/arende/${esc(id)}" method="get"><button class="secondary" name="blad" value="1">${icon('document')}Hämta granskningsblad</button></form>${link('/rattelser?arende='+encodeURIComponent(id),'Notera fel')}</div><label data-address hidden>Markera och kopiera ärendelänken<input readonly></label></div>
    <div class="case-body">
    <section id="beslut"><h2>Beslut</h2>${row.beslutstext?`<article class="row">${originalText(row,'Beslut enligt protokollet')}<strong>Omskrivning av beslutet</strong><p>${esc(row.beslutstext)}</p><p class="meta">${esc(row.organ)} · ${date(row.datum)} · ${esc(row.paragraf||missing)}</p>${evidenceLink(row)}</article>`:box(missing)}</section>
    ${row.ur_arendebeskrivningen?`<section id="beskrivning"><h2>Ur ärendebeskrivningen</h2><strong>Omskrivning</strong><p>${esc(row.ur_arendebeskrivningen)}</p>${evidenceLink(row)}</section>`:''}
@@ -165,10 +208,33 @@ async function casePage(db,id) {
    <section id="forslag"><h2>Förslag</h2>${proposals.length?proposals.map(p=>`<article class="row">${statusLabel({process:'Förslag till beslut',granskningsstatus:'OGRANSKAD'})}<h3>${esc(p.organ_namn)}</h3>${originalText(p,p.doktyp==='TJÄNSTESKRIVELSE'?'Förslag enligt tjänsteskrivelsen':p.dokument_id?'Förslag enligt kommunstyrelsens protokoll':'Förslag enligt protokollet')}<strong>Omskrivning av förslaget</strong>${p.dokument_id?`<p class="meta">${date(p.källdatum)} · ${p.doktyp==='TJÄNSTESKRIVELSE'?'Tjänsteskrivelse':esc(p.paragraf||missing)+' · Kommunstyrelsens eget protokoll'}</p>`:regional?`<p class="meta">Förslaget återges i regionfullmäktiges protokoll ${date(row.datum)}, ${esc(row.paragraf)}. Regionstyrelsens eget datum och paragraf: uppgift saknas.</p>`:''}<p>${esc(p.text)}</p>${evidenceLink(p)}</article>`).join(''):box(missing)}</section>
    <section id="tidslinje"><h2>Beslutstidslinje</h2><div class="timeline">${timeline.map(r=>`<article class="row">${statusLabel(r)}<p>${date(r.datum)} · ${esc(r.organ)} · ${esc(r.paragraf||missing)}</p>${evidenceLink(r)}</article>`).join('')}</div></section>
    ${condition}${reciprocal}
-   ${connections.length?`<section id="kopplingar"><h2>Kopplingar mellan nivåer</h2>${connections.map(c=>`<article class="row"><strong>Belagd i dokument</strong><p>${esc(c.beskrivning)}</p>${c.till_arende_id?'Samma avtal · '+link('/arende/'+c.till_arende_id,areaName(c)+' · '+(c.till_diarienummer??'Ärende')):link(areaPath(c),areaName(c))} · ${evidenceLink(c)}</article>`).join('')}</section>`:''}
+   ${connections.length?`<section id="kopplingar"><h2>Kopplingar mellan nivåer</h2>${connections.map(c=>`<article class="row"><strong>Belagd i dokument</strong><p>${esc(c.beskrivning)}</p>${c.till_arende_id?'Samma avtal · '+link(casePath(c.till_arende_id),areaName(c)+' · '+(c.till_diarienummer??'Ärende')):link(areaPath(c),areaName(c))} · ${evidenceLink(c)}</article>`).join('')}</section>`:''}
 
-   <section id="dokument"><h2>Dokument och belägg</h2><article class="row">${link(pageLink(row),row.dokument+' · '+pageLabel(row))}<p class="meta">Senast hämtad: ${row.hamtad_tid?date(row.hamtad_tid):'Uppgift saknas'}</p><p>${link('/mote/'+row.mote_id,'Visa mötet')}</p></article>
-   ${sourcedProposals.map(p=>`<article class="row">${link(pageLink(p),p.titel+' · '+pageLabel(p))}<p class="meta">Senast hämtad: ${p.hamtad_tid?date(p.hamtad_tid):'Uppgift saknas'}</p>${p.mote_id?`<p>${link('/mote/'+p.mote_id,'Visa mötet')}</p>`:''}</article>`).join('')}</section></div></div>`};
+   <section id="dokument"><h2>Dokument och belägg</h2><article class="row">${link(pageLink(row),row.dokument+' · '+pageLabel(row))}<p class="meta">Senast hämtad: ${row.hamtad_tid?date(row.hamtad_tid):'Uppgift saknas'}</p><p>${row.mote_id?link(meetingPath(row.mote_id),'Visa mötet'):'Möte: uppgift saknas'}</p></article>
+   ${sourcedProposals.map(p=>`<article class="row">${link(pageLink(p),p.titel+' · '+pageLabel(p))}<p class="meta">Senast hämtad: ${p.hamtad_tid?date(p.hamtad_tid):'Uppgift saknas'}</p>${p.mote_id?`<p>${link(meetingPath(p.mote_id),'Visa mötet')}</p>`:''}</article>`).join('')}</section></div></div>`};
+}
+
+// Statiska filer. Versionsnumret i adressen är en kontrollsumma av innehållet (FNV-1a, 32 bitar)
+// som räknas ut när modulen laddas, så att det ändras med innehållet och filen kan sparas länge.
+const checksum = text => { let h=0x811c9dc5; for (let i=0;i<text.length;i++) { h^=text.charCodeAt(i); h=Math.imul(h,0x01000193); } return (h>>>0).toString(36); };
+const assets = {
+  '/stil.css': {type:'text/css; charset=utf-8', body:STYLE},
+  '/sida.js': {type:'application/javascript; charset=utf-8', body:CLIENT},
+  // Egen CSP om filen öppnas direkt. Bilden behöver varken skript, stilmallar eller externa resurser.
+  '/stadssiluett.svg': {type:'image/svg+xml; charset=utf-8', body:skyline(), csp:"default-src 'none'"},
+};
+for (const asset of Object.values(assets)) asset.version = checksum(asset.body);
+const assetUrl = path => path+'?v='+assets[path].version;
+function staticFile(path,url) {
+  // Projektet har ingen ikonfil. Ett tomt svar i stället för en 404-sida i HTML.
+  if (path==='/favicon.ico') return new Response(null,{status:204,headers:{'cache-control':'public, max-age=86400','x-content-type-options':'nosniff'}});
+  const asset = assets[path];
+  if (!asset) return null;
+  // Lång cache bara när adressen har aktuellt versionsnummer.
+  const cache = url.searchParams.get('v')===asset.version ? 'public, max-age=31536000, immutable' : 'private, max-age=300';
+  const headers={'content-type':asset.type,'cache-control':cache,'x-content-type-options':'nosniff'};
+  if (asset.csp) headers['content-security-policy']=asset.csp;
+  return new Response(asset.body,{headers});
 }
 
 const SCB_URL = 'https://www.scb.se/hitta-statistik/regional-statistik-och-kartor/regionala-indelningar/lan-och-kommuner/lan-och-kommuner-i-kodnummerordning/';
@@ -198,12 +264,17 @@ async function checkRiksdagen(db) {
   return {success,http,detail,stamp,elapsedMs:Date.now()-started};
 }
 
+// POST tas bara emot med sajtens eget ursprung. Saknat Origin räknas som fel.
+const sameOrigin = (request,url) => request.headers.get('origin')===url.origin;
+
 async function saveSourceCopy(request,env,url,id) {
  if (request.method!=='POST') return new Response(null,{status:405,headers:{Allow:'POST'}});
- if (request.headers.get('origin')!==url.origin) return new Response('Begäran måste komma från sajten.',{status:403});
+ if (!sameOrigin(request,url)) return new Response('Begäran måste komma från sajten.',{status:403});
+ const {sources,origin,page}=sourceSettings.copies;
+ try {id=decodeURIComponent(id);} catch {return new Response('Okänd källa.',{status:404});}
  const [doc]=await query(env.DB,`SELECT id,url_original FROM dokument
-   WHERE id=? AND kalla_id IN ('laholm','laholm-ks') AND doktyp='PROTOKOLL'`,id);
- if (!doc || new URL(doc.url_original).origin!=='https://laholm.se') return new Response('Okänd källa.',{status:404});
+   WHERE id=? AND kalla_id IN (${sources.map(()=>'?').join(',')}) AND doktyp='PROTOKOLL'`,id,...sources);
+ if (!doc || new URL(doc.url_original).origin!==origin) return new Response('Okänd källa.',{status:404});
  const limit=12*1024*1024;
  let bytes,stamp;
  try {
@@ -231,27 +302,25 @@ async function saveSourceCopy(request,env,url,id) {
  await env.BUCKET.put(key,bytes,{httpMetadata:{contentType:'application/pdf'}});
  await env.DB.prepare('INSERT OR IGNORE INTO protokollhamtning(url,hamtad_tid,sha256,r2_nyckel) VALUES (?,?,?,?)')
    .bind(doc.url_original,stamp,digest,key).run();
- return Response.redirect(new URL('/kommun/laholm/kallor#kallkopior',url),303);
+ return Response.redirect(new URL(page,url),303);
 }
 
 async function route(request,env) {
  const url=new URL(request.url);
  const path=url.pathname.replace(/\/+$/,'') || '/';
  const db=env.DB;
- if (path==='/stil.css' || path==='/sida.js') return new Response(path==='/stil.css'?STYLE:CLIENT,{headers:{'content-type':path==='/stil.css'?'text/css; charset=utf-8':'application/javascript; charset=utf-8','cache-control':'private, max-age=300','x-content-type-options':'nosniff'}});
+ const file=staticFile(path,url); if (file) return file;
  if (path.startsWith('/api/kallkopia/')) return saveSourceCopy(request,env,url,path.slice('/api/kallkopia/'.length));
  if (path.startsWith('/api/ingest')) return Response.json({enabled:false},{status:404});
  if (path==='/api/riksdagsimport' && request.method==='POST') {
-   const origin=request.headers.get('origin');
-   if (origin && origin!==url.origin) return Response.json({error:'Otillåtet ursprung'},{status:403});
+   if (!sameOrigin(request,url)) return Response.json({error:'Otillåtet ursprung'},{status:403});
    const result=await importRiksdagen(db);
    return request.headers.get('accept')?.includes('application/json')
      ? Response.json(result,{status:result.result==='FEL'?502:200})
      : Response.redirect(new URL('/nationellt#dokument',url),303);
  }
  if (path==='/api/kallkontroll' && request.method==='POST') {
-   const origin=request.headers.get('origin');
-   if (origin && origin!==url.origin) return Response.json({error:'Otillåtet ursprung'},{status:403});
+   if (!sameOrigin(request,url)) return Response.json({error:'Otillåtet ursprung'},{status:403});
    const result=await checkRiksdagen(db);
    return request.headers.get('accept')?.includes('application/json')
      ? Response.json(result,{status:result.success?200:502})
@@ -268,12 +337,17 @@ async function route(request,env) {
      query(db,"SELECT * FROM hamtning WHERE kalla_id='riksdagen' AND id LIKE 'rd-import-%' ORDER BY tid DESC LIMIT 1")
    ]);
    const last=runs[0];
-   const omitted=last ? JSON.parse(last.detalj).missing : [];
+   // Importloggen ska vara JSON med listan missing. Annat visas som det står i stället för att ge serverfel.
+   let omitted=[],rawDetail='';
+   if(last){
+     try { const parsed=JSON.parse(last.detalj); if(Array.isArray(parsed?.missing)) omitted=parsed.missing; }
+     catch { rawDetail=last.detalj??''; }
+   }
    const cards=documents.map(d=>documentCard(d)).join('');
    return shell('Regeringskollen',heading('Stat','Regeringskollen','Nationella dokument från Riksdagens öppna data.')+
      `<section id="dokument"><h2>Nationella dokument</h2><p>De första sex dokumenten är ett tekniskt piloturval. Urvalet ger ingen representativ bild av riksdagens eller regeringens arbete.</p><p>Manuell import av högst två propositioner eller skrivelser, två betänkanden och två motioner per körning.</p>
      <div class="tools">${startLink('/sok?niva=STAT','Sök bland dokumenten','search')}</div><details class="manual"><summary>Manuell import</summary><form action="/api/riksdagsimport" method="post"><button>Hämta dokument från Riksdagen</button></form></details>
-     ${last?`<p class="meta">Senaste import: ${date(last.tid)} · ${last.resultat==='OK'?'Genomförd':last.resultat==='DELVIS'?'Delvis genomförd':'Misslyckad'}</p>`:''}
+     ${last?`<p class="meta">Senaste import: ${date(last.tid)} · ${last.resultat==='OK'?'Genomförd':last.resultat==='DELVIS'?'Delvis genomförd':'Misslyckad'}${rawDetail?' · '+esc(rawDetail):''}</p>`:''}
      ${omitted.length?`<div class="empty"><strong>${missing}</strong><ul>${omitted.map(item=>`<li>${esc([item.label,item.designation||item.id,item.reason].filter(Boolean).join(' · '))}</li>`).join('')}</ul></div>`:''}
      ${cards||box(noData,'Nationella dokument har ännu inte lagts in.')}</section>`+
      '<section><h2>Offentliga källor</h2>'+sourceList(sources)+'</section>',path);
@@ -291,7 +365,7 @@ async function route(request,env) {
  }
  if(path==='/bevakning') return shell('Bevakning',await watchPage(db),path);
  if(path==='/metod') return shell('Metod',heading('Arbetssätt','Metod')+
-  '<section class="row"><h2>Förslag, beslut och granskning</h2><p>Förslag och beslut redovisas var för sig med källa. Processtatus bygger på handlingens uppgift om justering. Granskningsstatus visar om posten har verifierats. AI får aldrig sätta statusen Verifierad.</p><h2>Källor och luckor</h2><p>En koppling mellan nivåer visas när en offentlig handling belägger den. Saknade uppgifter markeras i berörd vy. Statistik kräver granskat underlag och redovisad täckning.</p><h2>Sökning och datum</h2><p>Varje sökord ska finnas i posten. Ordbörjan räcker, så ”patientnämnd” hittar även ”patientnämnden”. En fullständig dokumentbeteckning med riksmöte och nummer söks exakt.</p><p>För förslag som bara återges i ett senare protokoll visas det protokollets datum med en särskild etikett. För riksdagsdokument utgår sorteringen från datumfältet i Riksdagens öppna data. Dokumentets eget datum visas separat när det är känt.</p><h2>Bevakning och rättelser</h2><p>Bevakningar och listor sparas i din webbläsare. Du kan flytta dem med export och import. Rättelsenoteringar laddas ner som en textfil. Ingen av funktionerna skickar meddelanden.</p></section>',path);
+  '<section class="row"><h2>Förslag, beslut och granskning</h2><p>Förslag och beslut redovisas var för sig med källa. Processtatus bygger på handlingens uppgift om justering. Granskningsstatus visar om posten har verifierats. AI får aldrig sätta statusen Verifierad.</p><h2 id="status">Statusar</h2><dl class="terms">'+Object.entries(statusInfo).map(([k,v])=>`<dt>${esc(k[0]+k.slice(1).toLowerCase())}</dt><dd>${esc(v)}</dd>`).join('')+'</dl><h2>Källor och luckor</h2><p>En koppling mellan nivåer visas när en offentlig handling belägger den. Saknade uppgifter markeras i berörd vy. Statistik kräver granskat underlag och redovisad täckning.</p><h2>Sökning och datum</h2><p>Varje sökord ska finnas i posten. Ordbörjan räcker, så ”patientnämnd” hittar även ”patientnämnden”. En fullständig dokumentbeteckning med riksmöte och nummer söks exakt.</p><p>För förslag som bara återges i ett senare protokoll visas det protokollets datum med en särskild etikett. För riksdagsdokument utgår sorteringen från datumfältet i Riksdagens öppna data. Dokumentets eget datum visas separat när det är känt.</p><h2>Bevakning och rättelser</h2><p>Bevakningar och listor sparas i din webbläsare. Du kan flytta dem med export och import. Rättelsenoteringar laddas ner som en textfil. Ingen av funktionerna skickar meddelanden.</p></section>',path);
  if(path==='/om') return shell('Om',heading('Om projektet','Demokratikollen','Ett ägarprivat projekt för att följa offentliga handlingar på kommunal, regional och nationell nivå.')+`<p>${updateText}</p>`,path);
  if(path==='/rattelser')return shell('Rättelser',await correctionPage(db,url.searchParams),path);
  let parts;
@@ -306,21 +380,45 @@ async function route(request,env) {
  if(parts.length===2 && parts[0]==='mote') {
    const [meeting]=await query(db,'SELECT m.*,o.namn AS organ,o.niva FROM mote m JOIN organ o ON o.id=m.organ_id WHERE m.id=?',parts[1]);
    if(meeting) {
-     const records=await query(db,caseSelect+' WHERE d.mote_id=? ORDER BY h.sida,h.id',meeting.id);
+     const records=await query(db,nonProposalSelect+' AND d.mote_id=? ORDER BY h.sida,h.id',meeting.id);
      const proposed=await query(db,proposalSelect+' WHERE f.dokument_id IS NOT NULL AND d.mote_id=? ORDER BY f.sida',meeting.id);
      const area=records[0]||(proposed[0]&&(await query(db,'SELECT * FROM omrade WHERE scb_kod=?',proposed[0].omrade_kod))[0]);
      view={title:meeting.organ+' · '+date(meeting.datum),active:meeting.niva==='REGION'?'/region':'/kommun',
      body:(area?crumbs([[areaPath(area),areaName(area)],[areaPath(area)+'/moten','Möten']]):'')+heading('Möte',meeting.organ,date(meeting.datum))+
-     `<p>${link(meeting.kallelse_url,meeting.id.startsWith('kungsbacka-')?'Kungsbackas protokollarkiv':meeting.id.startsWith('varberg-')?'Varbergs protokollarkiv':meeting.id.startsWith('falkenberg-')?'Falkenbergs protokollarkiv':meeting.id.startsWith('halmstad-')?'Halmstads protokollarkiv':meeting.id.startsWith('laholm-')?'Laholms protokollarkiv':meeting.niva==='REGION'?'Mötessida och handlingar hos Region Halland':'Mötessida och kallelse hos Hylte kommun')}</p><section><h2>Ärenden i piloturvalet</h2>${[...records,...proposed.map(withProposalSource)].map(r=>caseCard(r)).join('')||box('Inga poster ännu')}</section>`};
+     `<p>${!meeting.kallelse_url?'Länk till möteshandlingar: uppgift saknas':link(meeting.kallelse_url,meetingArchive(meeting))}</p><section><h2>Ärenden i piloturvalet</h2>${[...records,...proposed.map(withProposalSource)].map(r=>caseCard(r)).join('')||box('Inga poster ännu')}</section>`};
    }
  }
  if(view) return shell(view.title,view.body,path,200,view.active);
  return shell('Sidan saknas',heading('404','Sidan saknas')+link('/','Gå till översikten'),path,404);
 }
 
+// Knapparna skickar vanliga formulär. Ett felsvar till ett formulär (Accept utan application/json)
+// visas i sidans ram med rubrik och länk tillbaka. Statuskod och JSON-svar ändras inte.
+const formTargets=[
+ [p=>p.startsWith('/api/kallkopia/'),'Källkopian hämtades inte','/kommun/laholm/kallor#kallkopior','Tillbaka till Laholms källor','/kommun'],
+ [p=>p==='/api/riksdagsimport','Importen genomfördes inte','/nationellt#dokument','Tillbaka till Regeringskollen','/nationellt'],
+ [p=>p==='/api/kallkontroll','Källkontrollen genomfördes inte','/kallor#kallkontroll','Tillbaka till Källor och täckning','/kallor'],
+];
+const formHints={403:'Ladda om sidan och försök igen.',404:'',502:'Källan svarade inte som väntat. Försök igen senare.'};
+async function framedError(request,response) {
+ if (response.status<400 || request.headers.get('accept')?.includes('application/json') || /^text\/html/.test(response.headers.get('content-type')||'')) return response;
+ const url=new URL(request.url);
+ const path=url.pathname.replace(/\/+$/,'') || '/';
+ let target;
+ if (request.method==='POST') target=formTargets.find(([match])=>match(path));
+ else if (request.method==='GET' && /^\/arende\/[^/]+$/.test(path) && url.searchParams.get('blad')==='1') target=[,'Granskningsbladet kunde inte skapas','/sok','Sök efter ärendet','/sok'];
+ if (!target) return response;
+ const [,title,back,label,active]=target;
+ const text=(await response.text()).slice(0,300);
+ let message=text;
+ try { message=JSON.parse(text).error||'' } catch {}
+ const hint=formHints[response.status]??'';
+ return shell(title,heading('Något gick fel',title,message||'Begäran kunde inte genomföras.')+(hint?`<p>${esc(hint)}</p>`:'')+`<p>${link(back,label)}</p>`,path,response.status,active);
+}
+
 export default {
  async fetch(request,env) {
-   try { return await route(request,env); }
+   try { return await framedError(request,await route(request,env)); }
    catch (error) {
      console.error('Demokratikollen',error.message);
      return shell('Tillfälligt fel',heading('Tillfälligt fel','Sidan kunde inte läsas','Försök igen om en stund.'),new URL(request.url).pathname,500);
