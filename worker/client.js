@@ -2,11 +2,39 @@ const get=s=>document.querySelector(s);
 const key='demokratikollen-bevakning-v1';
 const notice=get('#notice');
 let clearNotice;
-function tell(message){
- notice.textContent=message;
- clearTimeout(clearNotice);
- clearNotice=setTimeout(()=>notice.textContent='',3600);
+// Vanliga meddelanden försvinner efter 3,6 sekunder. Fel läses upp som alert, står kvar och
+// stängs med knappen, med Escape eller av nästa meddelande. Knappen skapas bara där DOM-metoderna finns.
+function closeNotice(){
+ const hadFocus=closer&&document.activeElement===closer;
+ notice.textContent='';
+ notice.dataset.kind='';
+ notice.setAttribute?.('role','status');
+ if(hadFocus)get('#innehall')?.focus();
 }
+let closer;
+function closeButton(){
+ if(!closer){
+  closer=document.createElement('button');
+  closer.setAttribute('type','button');
+  closer.setAttribute('aria-label','Stäng meddelandet');
+  closer.className='notice-close';
+  closer.textContent='Stäng';
+  closer.addEventListener('click',closeNotice);
+ }
+ return closer;
+}
+function tell(message,error=false){
+ notice.setAttribute?.('role',error?'alert':'status');
+ notice.textContent=message;
+ notice.dataset.kind=error?'error':'';
+ if(error&&typeof notice.append==='function')notice.append(closeButton());
+ clearTimeout(clearNotice);
+ if(!error)clearNotice=setTimeout(()=>notice.textContent='',3600);
+}
+const fail=message=>tell(message,true);
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'&&notice.dataset.kind==='error')closeNotice();
+});
 function downloadFile(filename,body,mime){
  const url=URL.createObjectURL(new Blob([body],{type:mime}));
  const a=document.createElement('a');
@@ -21,7 +49,8 @@ function clean(value){
  if(!Array.isArray(value)||value.length>500)throw Error();
  const unique=new Map();
  for(const x of value){
-  if(!x||typeof x.id!=='string'||!/^[a-z0-9-]{1,120}$/i.test(x.id)||typeof x.label!=='string'||!x.label.trim()||x.label.length>1000)throw Error();
+  // Id får innehålla alla tecken utom styrtecken, så att ärenden med å, ä och ö kan bevakas.
+  if(!x||typeof x.id!=='string'||!x.id.trim()||!/^[^\p{Cc}]{1,120}$/u.test(x.id)||typeof x.label!=='string'||!x.label.trim()||x.label.length>1000)throw Error();
   const entry={id:x.id,label:x.label,kind:x.kind==='doc'?'doc':'case',group:typeof x.group==='string'?x.group.trim().slice(0,60):''};
   unique.set(entry.id,entry);
  }
@@ -36,7 +65,7 @@ function save(entries,message){
   localStorage.setItem(key,JSON.stringify(clean(entries)));
   renderWatches();
   tell(message);
- } catch {tell('Kunde inte spara i den här webbläsaren. Kontrollera lagringsutrymmet och listans storlek.')}
+ } catch {fail('Kunde inte spara i den här webbläsaren. Kontrollera lagringsutrymmet och listans storlek.')}
 }
 function element(tag,text,css){
  const el=document.createElement(tag);
@@ -77,6 +106,8 @@ function watchView(entries){
     card.append(element('p',entry.label),element('p','Uppgift saknas i det aktuella urvalet.'),remove);
    }
    if(byGroup){
+    // Korten ligger under en grupprubrik (h3) och får därför h4.
+    for(const old of card.querySelectorAll('h3')){const h=element('h4','',old.className);h.append(...old.childNodes);old.replaceWith(h)}
     const form=element('form','','tools');
     const input=element('input');
     input.type='text';
@@ -89,7 +120,7 @@ function watchView(entries){
     form.onsubmit=e=>{
      e.preventDefault();
      const currentEntries=readWatches();
-     if(!currentEntries)return tell('Listorna kunde inte läsas.');
+     if(!currentEntries)return fail('Listorna kunde inte läsas.');
      save(currentEntries.map(x=>x.id===entry.id?{...x,group:input.value}:x),'Listan sparades.');
     };
     card.append(form);
@@ -120,20 +151,22 @@ function renderWatches(){
   count.hidden=!entries.length;
   count.textContent=String(entries.length);
  }
+ for(const label of document.querySelectorAll('[data-total-label]'))label.textContent=entries.length?' ('+entries.length+(entries.length===1?' bevakad)':' bevakade)'):'';
  for(const b of document.querySelectorAll('[data-watch]')){
+  if(!b.dataset.label)continue;
+  b.hidden=false;
   const saved=entries.some(e=>e.id===b.dataset.watch);
-  const title=saved?'Sluta bevaka':'Bevaka';
-  b.title=title;
-  b.setAttribute('aria-label',title+' '+(b.dataset.label||''));
+  // Namnet är alltid "Bevaka X". Läget visas med aria-pressed och fylld ikon.
+  b.title=saved?'Bevakas. Välj igen för att sluta bevaka':'Bevaka';
+  b.setAttribute('aria-label','Bevaka '+b.dataset.label);
   b.setAttribute('aria-pressed',String(saved));
-  if(b.querySelector('span'))b.querySelector('span').textContent=title;
  }
 }
 document.addEventListener('click',event=>{
  const button=event.target.closest('button[data-watch]');
  if(!button)return;
  const entries=readWatches();
- if(!entries)return tell('Tillåt lokal lagring för att spara bevakningar.');
+ if(!entries)return fail('Tillåt lokal lagring för att spara bevakningar.');
  const {watch:id,label,kind}=button.dataset;
  if(entries.some(r=>r.id===id)){
   save(entries.filter(r=>r.id!==id),'Bevakningen togs bort.');
@@ -142,8 +175,8 @@ document.addEventListener('click',event=>{
 });
 get('[data-export]')?.addEventListener('click',()=>{
  const entries=readWatches();
- if(!entries)return tell('Bevakningarna kunde inte läsas.');
- if(!entries.length)return tell('Spara en bevakning först.');
+ if(!entries)return fail('Bevakningarna kunde inte läsas.');
+ if(!entries.length)return fail('Spara en bevakning först.');
  downloadFile('demokratikollen-bevakningar.json',JSON.stringify(entries,null,2),'application/json');
 });
 get('#watch-import')?.addEventListener('change',async event=>{
@@ -157,12 +190,14 @@ get('#watch-import')?.addEventListener('change',async event=>{
   const additions=entries.filter(item=>!saved.some(s=>s.id===item.id));
   if(additions.length+saved.length>500)throw Error();
   save([...saved,...additions],'Nya bevakningar i listan: '+additions.length);
- }catch{tell('Ogiltig bevakningsfil eller för många bevakningar. Högst 500 får sparas.')}
+ }catch{fail('Ogiltig bevakningsfil eller för många bevakningar. Högst 500 får sparas.')}
  input.value='';
 });
 window.addEventListener('storage',renderWatches);
 window.addEventListener('pageshow',renderWatches);
 window.addEventListener('hashchange',()=>{if(get('#bevakningar'))renderWatches()});
+// Knappar som bara fungerar med JavaScript skrivs ut dolda.
+document.querySelectorAll('[data-js]').forEach(el=>el.hidden=false);
 renderWatches();
 const areas=get('[data-areas]');
 if(areas){
@@ -191,7 +226,7 @@ get('[data-copy]')?.addEventListener('click',async ()=>{
 get('[data-print]')?.addEventListener('click',()=>window.print());
 get('[data-note]')?.addEventListener('click',()=>{
  const text=get('#correction').value.trim();
- if(!text){get('#correction').focus();return tell('Beskriv vad som behöver kontrolleras.')}
+ if(!text){get('#correction').focus();return fail('Beskriv vad som behöver kontrolleras.')}
  const item=get('[data-note]').dataset.case;
  downloadFile('rattelsenotering'+(item?'-'+item:'')+'.txt',['Demokratikollen · Rättelsenotering',get('#reference').value,text].join('\n\n'),'text/plain;charset=utf-8');
 });
@@ -209,14 +244,24 @@ window.addEventListener('pageshow',e=>{if(e.persisted)document.querySelectorAll(
 document.querySelectorAll('form[method="post"] button').forEach(b=>b.dataset.original=b.textContent);
 if(get('[data-journal]')){
  const form=get('[data-audit]'),queue=get('[data-queue]'),prefix='demokratikollen-journal-v1:';
+ // En post som inte går att läsa hoppas över, så att resten av journalen fortfarande visas.
+ let skipped=0;
  function read(){
   const rows=[];
+  skipped=0;
   for(let i=0;i<localStorage.length;i++){
    const k=localStorage.key(i);
-   if(k?.startsWith(prefix))rows.push(JSON.parse(localStorage.getItem(k)));
+   if(!k?.startsWith(prefix))continue;
+   try{
+    const row=JSON.parse(localStorage.getItem(k));
+    if(!row||typeof row!=='object'||typeof row.id!=='string'||typeof row.time!=='string'||typeof row.outcome!=='string')throw Error();
+    rows.push(row);
+   }catch{skipped++}
   }
   return rows.sort((a,b)=>b.time.localeCompare(a.time));
  }
+ let warned=false;
+ const warnSkipped=(always=false)=>{if(skipped&&(always||!warned)){warned=true;tell(skipped===1?'En post i journalen kunde inte läsas och visas inte.':skipped+' poster i journalen kunde inte läsas och visas inte.')}};
  function show(){
   try{
    const rows=read();
@@ -241,26 +286,28 @@ if(get('[data-journal]')){
      panel.append(details);
     }
    }
-  }catch{tell('Kunde inte läsa den lokala journalen.')}
+   warnSkipped();
+  }catch{fail('Kunde inte läsa den lokala journalen.')}
  }
  form?.addEventListener('submit',e=>{
   e.preventDefault();
   const author=get('#by').value.trim(),outcome=get('#opinion').value,memo=get('#memo').value.trim();
-  if(!author||!outcome)return tell('Ange granskare och välj utfall.');
-  if(outcome==='Behöver rättas'&&!memo)return tell('Beskriv vad som behöver rättas.');
+  if(!author||!outcome)return fail('Ange granskare och välj utfall.');
+  if(outcome==='Behöver rättas'&&!memo)return fail('Beskriv vad som behöver rättas.');
   try{
    const sources=[...document.querySelectorAll('[data-sources] article')].map(a=>({text:a.innerText,url:a.querySelector('a').href}));
    const entry={id:form.dataset.audit,number:form.dataset.number,title:get('h1').textContent,author,outcome,memo,sources,time:new Date().toISOString()};
    localStorage.setItem(prefix+crypto.randomUUID(),JSON.stringify(entry));
    form.reset();show();tell('Bedömningen sparades lokalt.');
-  }catch{tell('Kunde inte spara. Kontrollera webbläsarens lagring.')}
+  }catch{fail('Kunde inte spara. Kontrollera webbläsarens lagring.')}
  });
  get('[data-journal]').onclick=()=>{
   try{
    const rows=read();
-   if(!rows.length)return tell('Journalen är tom.');
+   if(!rows.length)return fail(skipped?'Journalen har inga läsbara poster.':'Journalen är tom.');
    downloadFile('demokratikollen-journal.json',JSON.stringify(rows,null,2),'application/json');
-  }catch{tell('Journalen kunde inte exporteras.')}
+   warnSkipped(true);
+  }catch{fail('Journalen kunde inte exporteras.')}
  };
  queue?.addEventListener('input',show);
  window.addEventListener('storage',show);
@@ -287,7 +334,7 @@ if(home){
    if(picker.value)localStorage.setItem(storageKey,picker.value);
    else localStorage.removeItem(storageKey);
    tell(picker.value?'Hemkommunen sparades i webbläsaren.':'Hemkommunen togs bort.');
-  }catch{tell('Valet visas tillfälligt. Webbläsaren kunde inte spara det.')}
+  }catch{fail('Valet visas tillfälligt. Webbläsaren kunde inte spara det.')}
  });
  window.addEventListener('pageshow',restoreHome);
  window.addEventListener('storage',restoreHome);

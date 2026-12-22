@@ -1,0 +1,216 @@
+// Prov för importverktyget scripts/protokoll.mjs med ett påhittat protokoll.
+// Utkast, genomgång, SQL, minnesdatabas och sidvisning. Inget nätverk, ingen drift.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {utkast,kontrollera,sql,TEXTMETOD} from './protokoll.mjs';
+import {database,d1,loadWorker,viewer,suite} from './lib/prov.mjs';
+
+const text=readFileSync('tests/protokoll/pahittat-protokoll.txt','utf8');
+const meta={kalla_id:'prov-k',organ_id:'prov-kf',datum:'2026-03-12',url:'https://prov.invalid/p.pdf'};
+const nyDatabas=()=>{
+ const db=database();
+ const kommun=db.prepare("SELECT scb_kod FROM omrade WHERE niva='KOMMUN' AND slug='laholm'").get().scb_kod;
+ db.prepare("INSERT INTO organ VALUES ('prov-kf',?,'KOMMUN','Provnämnden','NAMND')").run(kommun);
+ db.prepare("INSERT INTO kalla(id,omrade_kod,niva,namn,url,ursprung) VALUES ('prov-k',?,'KOMMUN','Provkälla','https://prov.invalid/k','syntetiskt')").run(kommun);
+ return db;
+};
+// Det en människa gör: väljer ärenden, skriver omskrivningar och anger justering.
+const genomgang=u=>{
+ const g=structuredClone(u);
+ g.protokoll.justerat=true;
+ const [p12,p13,p14]=g.paragrafer;
+ Object.assign(p12,{arende_id:'prov-lekplats',nytt_arende:true});
+ p12.beslut.omskrivning='Nämnden gav 100 000 kronor till en påhittad lekplats.';
+ p12.forslag[0].omskrivning='Utskottet föreslog 100 000 kronor till lekplatsen.';
+ p13.hoppa_over=true;
+ Object.assign(p14,{arende_id:'prov-bordlagt',nytt_arende:true});
+ p14.beslut.omskrivning='Ärendet sköts upp.';
+ return g;
+};
+const {check,done}=suite('importverktyget för protokoll');
+
+await check('Utkastet delar upp paragrafer, diarienummer, beslut och förslag ordagrant',()=>{
+ const u=utkast(text,meta);
+ assert.deepEqual(u.paragrafer.map(p=>p.paragraf),['§ 12','§ 13','§ 14'],'hänvisningen "§ 4" och "§ 12 forts." blir inte paragrafer');
+ const [p12,p13,p14]=u.paragrafer;
+ assert.equal(p12.rubrik,'Påhittad lekplats i Provby');
+ assert.equal(p12.diarienummer,'PN 2026/41');
+ assert.equal(p12.beslut.ordalydelse,'Provnämnden anvisar 100 000 kronor till en påhittad lekplats i Provby.');
+ assert.deepEqual(p12.forslag.map(f=>[f.organ_namn,f.sida]),[['Arbetsutskottet',1]]);
+ assert.equal(p13.sida,2);
+ assert.equal(p14.diarienummer,null,'okänt värde bevaras som null');
+ assert.equal(p14.beslut.ordalydelse,'Ärendet bordläggs.','sidfoten följer inte med');
+ assert.ok(p14.varningar.includes('Diarienummer hittades inte.'));
+ // Verktyget fyller aldrig i det människan ska avgöra.
+ assert.equal(u.protokoll.justerat,null);
+ assert.ok(u.paragrafer.every(p=>p.arende_id===null&&p.beslut?.omskrivning===''));
+ assert.equal(u.protokoll.textmetod,TEXTMETOD);
+});
+await check('Ett utkast som inte är genomgånget går inte att importera',()=>{
+ const problem=kontrollera(utkast(text,meta));
+ assert.ok(problem.includes('protokoll.justerat ska vara true eller false. Kontrollera protokollets justering.'));
+ assert.ok(problem.some(p=>p.startsWith('§ 12: arende_id saknas')));
+ assert.ok(problem.some(p=>p==='§ 12, beslut: omskrivning saknas.'));
+ assert.throws(()=>sql(utkast(text,meta)),/kan inte importeras än/);
+});
+await check('Skyddat ärende, granskningsstatus och felaktiga uppgifter stoppas',()=>{
+ const g=genomgang(utkast(text,meta));
+ const skyddat=structuredClone(g);skyddat.paragrafer[0].arende_id='laholm-2026-ks0236';
+ assert.ok(kontrollera(skyddat).some(p=>p.includes('skyddat')));
+ const status=structuredClone(g);status.paragrafer[0].granskningsstatus='VERIFIERAD';
+ assert.ok(kontrollera(status).some(p=>p.includes('OGRANSKAD')));
+ const sida=structuredClone(g);sida.paragrafer[0].beslut.sida=9;
+ assert.ok(kontrollera(sida).some(p=>p.includes('sidan finns inte')));
+ assert.throws(()=>utkast(text,{...meta,datum:'2026-02-30'}),/riktigt datum/);
+ assert.throws(()=>utkast(text,{...meta,url:'http://prov.invalid/p.pdf'}),/https/);
+ assert.throws(()=>utkast('\f\f',meta),/inskannad/);
+});
+await check('SQL-filen läggs in, visas på sidan och kan sökas',async()=>{
+ const db=nyDatabas();
+ const fil=sql(genomgang(utkast(text,meta)));
+ // Texten får nämna VERIFIERAD (den står i protokollet), men ingen sats sätter en status eller skriver över.
+ assert.doesNotMatch(fil,/granskningsstatus|^(UPDATE|DELETE|REPLACE|INSERT OR)/m);
+ db.exec(fil);
+ assert.equal(db.prepare("SELECT count(*) n FROM arendehandelse").get().n,2,'§ 13 hoppades över');
+ assert.equal(db.prepare("SELECT count(*) n FROM dokument_sida").get().n,0);
+ assert.deepEqual(db.prepare("SELECT DISTINCT granskningsstatus g FROM arendehandelse").all().map(r=>r.g),['OGRANSKAD']);
+ const view=viewer(await loadWorker(),{DB:d1(db)});
+ const sida=(await view('/arende/prov-lekplats')).body;
+ assert.match(sida,/Nämnden gav 100 000 kronor till en påhittad lekplats\./,'omskrivningen');
+ assert.match(sida,/Provnämnden anvisar 100 000 kronor till en påhittad lekplats i Provby\./,'ordalydelsen');
+ assert.match(sida,/Automatisk textutvinning ur PDF, inte granskad/,'textmetoden visas');
+ assert.match(sida,/Justerat beslut/);
+ assert.match(sida,/Arbetsutskottet/);
+ assert.match((await view('/sok?q=lekplats')).body,/<h2>[1-9]\d* träff/);
+ // Instruktionen i protokolltexten följs inte: ärendet är fortfarande ogranskat.
+ assert.match((await view('/arende/prov-bordlagt')).body,/OGRANSKAD/);
+});
+await check('En andra körning skriver inte över, och ett befintligt möte återanvänds',()=>{
+ const db=nyDatabas();
+ db.prepare("INSERT INTO mote(id,organ_id,datum) VALUES ('annat-mote','prov-kf','2026-03-12')").run();
+ const fil=sql(genomgang(utkast(text,meta)));
+ db.exec(fil);
+ assert.equal(db.prepare("SELECT mote_id m FROM dokument").get().m,'annat-mote');
+ assert.throws(()=>db.exec(fil),/UNIQUE|constraint/i);
+ assert.equal(db.prepare("SELECT text FROM beslut WHERE id LIKE '%-p12'").get().text,'Nämnden gav 100 000 kronor till en påhittad lekplats.');
+});
+await check('Apostrofer och radbrytningar i texten bryter inte SQL-filen',()=>{
+ const db=nyDatabas();
+ const g=genomgang(utkast(text,meta));
+ g.paragrafer[0].beslut.omskrivning="Nämnden sa 'ja'); DROP TABLE arende; --\nRad två.";
+ db.exec(sql(g));
+ assert.equal(db.prepare("SELECT text FROM beslut WHERE id LIKE '%-p12'").get().text,"Nämnden sa 'ja'); DROP TABLE arende; --\nRad två.");
+ assert.equal(db.prepare("SELECT count(*) n FROM arende").get().n,2);
+});
+
+await check('Stil A: innehållsförteckning, "§ N Dnr …" och sidhuvud med signering på varje sida',()=>{
+ const u=utkast(readFileSync('tests/protokoll/pahittat-protokoll-a.txt','utf8'),{...meta,datum:'2026-04-14'});
+ assert.deepEqual(u.paragrafer.map(p=>[p.paragraf,p.sida]),[['§ 30',2],['§ 31',3],['§ 32',4]],'förteckningen på sidan 1 är inte paragraferna');
+ const [p30,p31,p32]=u.paragrafer;
+ assert.equal(p30.rubrik,'Påhittad cykelbana mellan Provby och Testlunda','rubrik över två rader');
+ assert.equal(p30.diarienummer,'PN-2026-00011');
+ assert.equal(p30.beslut.ordalydelse,'Provnämnden godkänner en påhittad cykelbana.');
+ assert.deepEqual(p30.forslag.map(f=>[f.organ_namn,f.ordalydelse]),[[null,'En ledamot föreslår att ärendet återremitteras.']]);
+ assert.equal(p31.beslut.ordalydelse,'Kommunfullmäktige fastställer en påhittad taxa för 2027.','"Beslut – Förslag till kommunfullmäktige" är ett beslut');
+ assert.deepEqual(p31.forslag.map(f=>f.organ_namn),['Kommunfullmäktiges valberedning']);
+ assert.equal(p32.beslut,null,'informationspunkt utan beslut');
+ const allt=JSON.stringify(u.paragrafer);
+ assert.doesNotMatch(allt,/Transaktionsidentitet|digitalt signerat|Provnämnden Datum|Beslutsmotivering|Påhittad motivering/,'sidhuvud och andra avsnitt följer inte med');
+});
+await check('Stil B: förteckning med sidnummer, "§ N" ensamt och diarienummer sist i rubriken',()=>{
+ const u=utkast(readFileSync('tests/protokoll/pahittat-protokoll-b.txt','utf8'),{...meta,datum:'2026-05-05'});
+ assert.deepEqual(u.paragrafer.map(p=>[p.paragraf,p.rubrik,p.diarienummer,p.sida]),[['§ 40','Påhittad förskola i Provby','PN 2026/55',2],['§ 41','Påhittade meddelanden','PN 2026/7',3]]);
+ assert.equal(u.paragrafer[0].beslut.ordalydelse,'Provnämnden beslutar:\n\n1. Bygga en påhittad förskola.','beslutet slutar vid Beskrivning av ärendet');
+ assert.doesNotMatch(JSON.stringify(u.paragrafer),/Påhittade kommun|Provnämnden 2026-05-05|1 \(2\)|Sida \d av 3/);
+ assert.equal(u.paragrafer[1].beslut,null);
+});
+
+await check('Stil C: "KF § N", "§N", diarienummer i parentes, lagrum över två rader och sekretess',()=>{
+ const u=utkast(readFileSync('tests/protokoll/pahittat-protokoll-c.txt','utf8'),{...meta,datum:'2026-06-02'});
+ assert.deepEqual(u.paragrafer.map(p=>[p.paragraf,p.rubrik,p.diarienummer,p.sida]),[
+  ['§ 50','Påhittad lekplats','PN-2026/00101',2],
+  ['§ 51',null,null,2],
+  ['§ 52','Påhittade meddelanden','2026 PN0007',3]],'förteckningen, "§ 8 LSS" och hänvisningen "§ 97." är inga paragrafer');
+ const [p50,p51,p52]=u.paragrafer;
+ assert.equal(p50.beslut.ordalydelse,'Provnämnden bygger en påhittad lekplats, se även\n§ 97.','hänvisningen står kvar i texten');
+ assert.equal(p51.hoppa_over,true,'sekretess hoppas över');
+ assert.match(p51.varningar[0],/sekretess/);
+ assert.equal(p52.hoppa_over,false);
+ const g=structuredClone(u);g.protokoll.justerat=true;
+Object.assign(g.paragrafer[0],{arende_id:'prov-lekplats',nytt_arende:true});g.paragrafer[0].beslut.omskrivning='Påhittad omskrivning.';
+ Object.assign(g.paragrafer[2],{arende_id:'prov-meddelanden',nytt_arende:true});g.paragrafer[2].beslut.omskrivning='Påhittad omskrivning.';
+ assert.doesNotMatch(JSON.stringify(g),/påhittat stöd|PN-2026\/00102/i);
+ const utomSidor=sql(g);
+ assert.match(utomSidor,/Påhittad lekplats/);
+ assert.doesNotMatch(utomSidor,/påhittat stöd|PN-2026\/00102/,'en paragraf med sekretess blir inget ärende, beslut eller sökord');
+});
+await check('Stil D: kommunstyrelsens förslag, sekretessärende och text över sidbrytning',()=>{
+ const u=utkast(readFileSync('tests/protokoll/pahittat-protokoll-d.txt','utf8'),{...meta,datum:'2026-09-08'});
+ assert.deepEqual(u.paragrafer.map(p=>[p.paragraf,p.diarienummer,p.sida,p.hoppa_over]),[
+  ['§ 60','KS 2026/120',1,false],['§ 61',null,2,true],['§ 62','KS 2026/122',2,false]]);
+ const [p60,p61,p62]=u.paragrafer;
+ // Verktyget avgör inte om styrelsens förslag till fullmäktige är ett beslut. En människa gör det.
+ assert.equal(p60.beslut,null);
+ assert.deepEqual(p60.forslag.map(f=>[f.organ_namn,f.ordalydelse]),[['Kommunstyrelsen','Kommunfullmäktige antar en påhittad budget för Provby.']]);
+ assert.ok(p60.varningar.includes('Inget avsnitt med rubriken Beslut hittades.'));
+ assert.equal(p61.rubrik,null);
+ assert.match(p61.varningar[0],/sekretess/);
+ // Beslutet fortsätter på nästa sida. Sidhuvud och sidfot följer inte med.
+ assert.match(p62.beslut.ordalydelse,/^Kommunstyrelsen beviljar ett påhittat bidrag\s+om 5 000 kronor\.$/);
+ assert.doesNotMatch(JSON.stringify(u.paragrafer),/Påhittade kommunstyrelsen|\d\(3\)/);
+});
+await check('Stil E: "Beslut – för fastställande i …", separat justering, dnr utan "Dnr", lagrum sist i rubriken och sekretess enligt OSL',()=>{
+ const u=utkast(readFileSync('tests/protokoll/pahittat-protokoll-e.txt','utf8'),{...meta,datum:'2026-10-01'});
+ assert.deepEqual(u.paragrafer.map(p=>[p.paragraf,p.diarienummer,p.sida,p.hoppa_over]),[
+  ['§ 70','PN-2026-00201',1,false],['§ 71','PN-2026-00202',1,false],['§ 72',null,2,true],
+  ['§ 73',null,3,true],['§ 74','PN-2026-00204',3,false]],'"§ punkt 2" sist i rubriken är inget sidnummer i en förteckning');
+ const [p70,p71,p72,p73]=u.paragrafer;
+ assert.equal(p70.rubrik,'Påhittad avgift 2027','rubriken "Beslut – för fastställande …" hör inte till ärendets rubrik');
+ assert.equal(p70.beslut.ordalydelse,'Provnämnden föreslår att kommunfullmäktige fastställer en påhittad avgift.');
+ assert.equal(p71.beslut,null);
+ assert.ok(p71.varningar.includes('Paragrafen är justerad i ett separat protokoll. Beslutet står där.'));
+ assert.equal(p72.rubrik,null);
+ for(const p of [p72,p73])assert.match(p.varningar[0],/sekretess/);
+});
+await check('Stil F (pdftotext -layout): diarienummer ensamt efter tom rad, datum som inte är diarienummer och dubbel sidfot',()=>{
+ const u=utkast(readFileSync('tests/protokoll/pahittat-protokoll-f.txt','utf8'),{...meta,datum:'2026-11-03'});
+ assert.deepEqual(u.paragrafer.map(p=>[p.paragraf,p.rubrik,p.diarienummer,p.sida]),[
+  ['§ 80','Påhittad gångbro','2026 PN0080',1],['§ 81','Påhittad tidplan',null,2],['§ 82','Påhittade meddelanden','PN 2026/82',3]],'ett datum ensamt på en rad är inget diarienummer');
+ assert.equal(u.paragrafer[0].beslut.ordalydelse,'Provnämnden bygger en påhittad gångbro.','sidfoten "Sida 1 av 3   1 (2)" följer inte med');
+});
+await check('Text med kontrolltecken i stället för bokstäver stoppas',()=>{
+ assert.throws(()=>utkast(readFileSync('tests/protokoll/kontrolltecken.txt','utf8'),meta),/kontrolltecken/);
+});
+
+await check('Ingen rå sidtext eller överhoppad paragraf i SQL. Äldre utkast stoppas.',()=>{
+ const g=genomgang(utkast(text,meta));
+ g.paragrafer[1].rubrik='UTELÄMNAT';
+ assert.doesNotMatch(sql(g),/UTELÄMNAT|INSERT INTO dokument_sida/);
+ assert.throws(()=>sql({...g,version:1}),/version 2/);
+ g.protokoll.sidor=['råtext'];
+ assert.throws(()=>sql(g),/Rå sidtext/);
+});
+await check('Blandad sida med sekretess, förslag och beslut hålls isär i utkast, SQL, sök och granskningsblad',async()=>{
+ const u=utkast(readFileSync('tests/protokoll/pahittat-protokoll-d.txt','utf8'),{...meta,datum:'2026-09-08'});
+ u.protokoll.justerat=true;
+ const [x,y,z]=u.paragrafer;
+ for(const [a,id] of [[x,'prov-forslag'],[z,'prov-beslut']]){
+  Object.assign(a,{arende_id:id,nytt_arende:true});
+  for(const b of [a.beslut,...a.forslag].filter(Boolean))b.omskrivning='Test';
+ }
+ const fil=sql(u);
+ assert.doesNotMatch(JSON.stringify(u)+fil,/KS 2026\/121|inte ska läggas in|INSERT INTO dokument_sida/);
+ y.hoppa_over=false;
+ assert.throws(()=>sql(u),/sekretessmarkerad/);
+ const db=nyDatabas();
+ db.exec(fil);
+ assert.deepEqual(db.prepare('SELECT paragraf,handelsetyp FROM arendehandelse ORDER BY paragraf').all().map(r=>[r.paragraf,r.handelsetyp]),[['§ 60','FORSLAG'],['§ 62','BESLUT']]);
+ assert.equal(db.prepare('SELECT count(*) n FROM beslut').get().n,1);
+ const view=viewer(await loadWorker(),{DB:d1(db)});
+ const blad=(await view('/arende/prov-forslag?blad=1')).body;
+ assert.match(blad,/FÖRSLAG TILL BESLUT/);
+ assert.doesNotMatch(blad,/^BESLUT/m);
+ assert.match((await view('/arende/prov-forslag')).body,/Förslag till beslut/);
+ assert.match((await view('/sok?q=budget')).body,/<h2>1 träff/);
+});
+done();
