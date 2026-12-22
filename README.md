@@ -30,7 +30,7 @@ python3 tests/pollux/DEM-002/test.py
 python3 tests/pollux/DEM-002/test_id.py
 ```
 
-Ändra källfiler i worker/. Bygget skapar dist/ lokalt. Testet i scripts/check.mjs bygger upp en databas i minnet med SCB:s geografiska register och provar sidvisning utan insamlade ärenden. Kör inga externa importer. Protokoll läggs in i driften med importverktyget, se docs/protokollimport.md. Skicka aldrig privata underlag, driftuppgifter eller databasfiler till detta arkiv, dess ärenden eller ändringsförslag.
+Ändra källfiler i worker/. Bygget skapar dist/ lokalt. Testet i scripts/check.mjs bygger upp en databas i minnet med SCB:s geografiska register och provar sidvisning utan insamlade ärenden. Kör inga externa importer. Protokollprov enligt AGENTS.md är tillåtna, men inga protokoll eller texter ur dem får läggas i arkivet. Protokoll läggs in i driften med importverktyget, se docs/protokollimport.md. Skicka aldrig privata underlag, driftuppgifter eller databasfiler till detta arkiv, dess ärenden eller ändringsförslag.
 
 ## Avgränsning
 
