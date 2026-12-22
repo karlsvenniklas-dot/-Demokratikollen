@@ -7,7 +7,7 @@ import {suite} from './lib/prov.mjs';
 
 const source=readFileSync('worker/client.js','utf8');
 function start(storage,extra={}){
- const handlers={},fields={},notice={textContent:''};
+ const handlers={},fields={},notice={textContent:'',dataset:{}};
  for(const name of ['[data-export]','#watch-import','.mobile'])fields[name]={addEventListener:(type,fn)=>handlers[name]=fn,dataset:{}};
  fields['#notice']=notice;
  Object.assign(fields,extra);

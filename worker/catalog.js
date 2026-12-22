@@ -67,7 +67,10 @@ async function searchPage(db,params) {
  const values=Object.fromEntries(keys.map(k=>[k,(params.get(k)||'').slice(0,160)]));
  const term=(params.get('q')||'').trim().normalize('NFC').slice(0,160);
  const tokens=[...new Set(words(term))];
- const invalidDate=values.fran&&values.till&&values.till<values.fran;
+ // Datum jämförs som text. Bara riktiga kalenderdatum i formen ÅÅÅÅ-MM-DD tas emot.
+ const realDate=v=>/^\d{4}-\d{2}-\d{2}$/.test(v)&&!isNaN(new Date(v))&&new Date(v).toISOString().slice(0,10)===v;
+ const badDate=['fran','till'].some(k=>values[k]&&!realDate(values[k]));
+ const invalidDate=badDate||values.fran&&values.till&&values.till<values.fran;
  const active=keys.filter(k=>values[k]);
  // Filtren körs i SQL, så att bara poster som kan bli träffar hämtas. Sökord och rangordning
  // körs som förut nedan. En posttyp som saknar ett aktivt filterfält kan inte bli träff.
@@ -140,7 +143,7 @@ async function searchPage(db,params) {
  <p class="meta">Sökningen omfattar inlagda ärenden, förslag och uppgifter om riksdagsdokument${dates.length?' från '+date(dates[0])+' till '+date(dates.at(-1)):''}. Förslag och beslut visas var för sig. Datumfiltret gäller källans datum. Hela PDF-filer ingår inte.</p>
  <section id="resultat"><div class="section-title"><h2>${results.length} ${results.length===1?'träff':'träffar'}</h2><nav class="switch" aria-label="Sortering">${[['relevans','Relevans'],['senast','Nyast'],['aldst','Äldst']].map(([k,name])=>`<a href="${esc(address('sort',k))}" ${sort===k?'aria-current="true"':''}>${name}</a>`).join('')}</nav></div>
  ${active.length?`<div class="tools facets">${active.map(k=>`<a class="secondary" href="${esc(address(k,''))}"><span class="sr">Ta bort filter </span>${esc(labels[k]?.[1].find(([v])=>v===values[k])?.[1]||((k==='fran'?'Från ':k==='till'?'Till ':'')+values[k]))}${icon('close',17)}</a>`).join('')}</div>`:''}
- ${cards||box(invalidDate?'Kontrollera datumintervallet':'Inga träffar i det insamlade materialet.',invalidDate?'Från datum måste vara samma dag som eller tidigare än Till datum.':'Det betyder inte att inget har hänt. Prova ett kortare sökord eller ta bort ett filter.')}
+ ${cards||box(badDate?'Kontrollera datumet':invalidDate?'Kontrollera datumintervallet':'Inga träffar i det insamlade materialet.',badDate?'Skriv datum som ÅÅÅÅ-MM-DD, till exempel 2026-03-15, eller välj i kalendern.':invalidDate?'Från datum måste vara samma dag som eller tidigare än Till datum.':'Det betyder inte att inget har hänt. Prova ett kortare sökord eller ta bort ett filter.')}
  ${unfiltered?`<p class="hint">Utan filter finns ${unfiltered} ${unfiltered===1?'träff':'träffar'}${term?' för ”'+esc(term)+'”':''}. ${link('/sok'+(term?'?q='+encodeURIComponent(term):''),'Visa utan filter')}</p>`:''}
  ${pages>1?`<nav class="pager" aria-label="Resultatsidor">${page>1?link(address('sida',page-1),'Föregående'):''} Sida ${page} av ${pages} ${page<pages?link(address('sida',page+1),'Nästa'):''}</nav>`:''}</section>`;
 }

@@ -20,14 +20,21 @@ Enskilda steg:
 bash scripts/build.sh
 node --check dist/server/index.js
 node scripts/check.mjs
-node scripts/client-check.mjs
 node scripts/client-check-forbattringar.mjs
+node scripts/client-check.mjs
+node scripts/protokoll-check.mjs
+node scripts/worker-check-2.mjs
 node scripts/worker-check-dubbletter.mjs
 node scripts/worker-check-forbattringar.mjs
+node scripts/worker-check-knappar.mjs
+node scripts/worker-check-prestanda.mjs
 node scripts/worker-check-sidan.mjs
-node scripts/protokoll-check.mjs
+node scripts/worker-check-tillganglighet.mjs
+node scripts/worker-check.mjs
 python3 tests/pollux/DEM-002/test.py
 python3 tests/pollux/DEM-002/test_id.py
+python3 tests/pollux/DEM-002/test_sparrar.py
+python3 tests/pollux/DEM-002/test_tid.py
 ```
 
 Ändra källfiler i worker/. Bygget skapar dist/ lokalt. Testet i scripts/check.mjs bygger upp en databas i minnet med SCB:s geografiska register och provar sidvisning utan insamlade ärenden. Kör inga externa importer. Protokollprov enligt AGENTS.md är tillåtna, men inga protokoll eller texter ur dem får läggas i arkivet. Protokoll läggs in i driften med importverktyget, se docs/protokollimport.md. Skicka aldrig privata underlag, driftuppgifter eller databasfiler till detta arkiv, dess ärenden eller ändringsförslag.
