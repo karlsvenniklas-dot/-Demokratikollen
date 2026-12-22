@@ -38,4 +38,4 @@ drizzle/0001_schema.sql är en samlad, tom struktur för lokal utveckling. Den e
 
 ## Claude Code och Codex
 
-Läs AGENTS.md och CLAUDE.md. Använd en separat gren för varje uppdrag. Beskriv ändring, testresultat, begränsningar och återställning i en pull request. Den som programmerar ska låta någon annan granska ändringen. Ägaren beslutar om sammanslagning. Dessa arbetsregler är instruktioner, inte tekniska behörighetsspärrar.
+Läs AGENTS.md och CLAUDE.md. Använd en separat gren för varje uppdrag. Den ena granskar den andras ändringar. Beskriv ändring, testresultat, begränsningar och återställning i en pull request. Ägaren beslutar om sammanslagning. Dessa arbetsregler är instruktioner, inte tekniska behörighetsspärrar.
