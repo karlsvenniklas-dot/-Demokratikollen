@@ -3,10 +3,10 @@ const levelIcons={KOMMUN:'kommun',REGION:'region',STAT:'stat'};
 const startLink=(href,label,name)=>`<a class="with-icon" href="${esc(href)}">${icon(name)}${esc(label)}</a>`;
 function shell(title,body,path,status=200,active=path){
  const links=[...sections,['/bevakning','Bevakning'],['/sok','Sök'],['/granska','Granska']];
- const nav=links.map(([url,label],i)=>`<a href="${url}"${active===url||active.startsWith(url+'/')?' aria-current="page"':''}>${i===3?icon('save'):i===4?icon('search'):''}${label}${i===3?'<span class="count" data-total hidden></span>':''}</a>`).join('');
+ const nav=links.map(([url,label],i)=>`<a href="${url}"${active===url||active.startsWith(url+'/')?' aria-current="page"':''}>${i===3?icon('save'):i===4?icon('search'):''}${label}${i===3?'<span class="count" data-total hidden aria-hidden="true"></span><span class="sr" data-total-label></span>':''}</a>`).join('');
  return new Response(`<!doctype html><html lang="sv"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#123966"><meta name="description" content="Demokratikollen visar ärenden, förslag och beslut ur offentliga handlingar från Hallands kommuner, Region Halland och riksdagen. Varje uppgift har en källa."><title>${esc(title)} · Demokratikollen</title><link rel="stylesheet" href="${assetUrl('/stil.css')}"><script defer src="${assetUrl('/sida.js')}"></script></head><body>
  <a class="skip" href="#innehall">Hoppa till innehållet</a>
- <header><div class="wrap top"><a class="brand" href="/">${logo}Demokratikollen</a><nav aria-label="Huvudmeny">${nav}</nav><details class="mobile"><summary>${icon('menu')}Meny</summary><nav aria-label="Mobilmeny">${nav}${link('/kallor','Källor och täckning')}${link('/metod','Metod')}</nav></details></div></header>
+ <header><div class="wrap top"><a class="brand" href="/">${logo}Demokratikollen</a><nav aria-label="Huvudmeny">${nav}</nav><details class="mobile"><summary>${icon('menu')}Meny</summary><nav aria-label="Mobilmeny">${nav}${footerLinks.map(([url,label])=>link(url,label)).join('')}</nav></details></div></header>
  ${path==='/'||path==='/sok'?'':`<div class="searchbar"><div class="wrap">${searchForm()}${startLink('/sok','Alla sökfilter','filter')}</div></div>`}
  <main id="innehall" class="${path==='/'?'home':'wrap'}" tabindex="-1">${body}</main>
  <div role="status" id="notice"></div>
@@ -35,7 +35,7 @@ const statusLabel=r=>`<div class="statuses"><span class="process" title="${statu
 function searchForm(){
  return `<form class="quicksearch" action="/sok" role="search">${icon('search',23)}<label class="sr" for="snabbsok">Sök i protokoll, ärenden och beslut</label><input id="snabbsok" type="search" name="q" placeholder="Ämne eller nummer" maxlength="160"><button>Sök</button></form>`;
 }
-const watch=(id,name,mini=false,kind='case')=>`<button class="secondary watch${mini?' compact':''}" type="button" aria-pressed="false" data-watch="${esc(id)}" data-kind="${kind}" aria-label="Bevaka ${esc(name)}" data-label="${esc(name)}">${icon('save')}<span${mini?' class="sr"':''}>Bevaka</span></button>`;
+const watch=(id,name,mini=false,kind='case')=>`<button class="secondary watch${mini?' compact':''}" type="button" hidden data-js aria-pressed="false" data-watch="${esc(id)}" data-kind="${kind}" aria-label="Bevaka ${esc(name)}" data-label="${esc(name)}">${icon('save')}<span${mini?' class="sr"':''}>Bevaka</span></button>`;
 const levelTag=r=>`<span class="tag">${icon(levelIcons[r.niva],17)}${levels[r.niva]}</span>`;
 const docDate=d=>d.datum_api||d.datum||'uppgift saknas';
 const documentDates=d=>`<p class="meta">Datum i Riksdagens öppna data (fältet datum): ${esc(docDate(d))}${d.datum_i_dokumentet?`<br>Datum i dokumentet: ${formatDate(d.datum_i_dokumentet,{day:'numeric',month:'long',year:'numeric'})}`:''}</p>`;
@@ -113,7 +113,7 @@ async function watchPage(db){
  <noscript>Aktivera JavaScript för att hantera lokala bevakningar.</noscript>
  <nav class="tabs" aria-label="Bevakning"><a id="mina" href="#mina">Mina bevakningar</a><a id="listor" href="#listor">Listor</a><a id="handelser" href="#handelser">Händelser</a></nav>
  <section id="bevakningar"><h2>Dina bevakningar</h2><p class="meta" data-instruction></p>
- <div data-watches></div><div class="tools"><button class="secondary" type="button" data-export>Exportera</button><label class="secondary file-label">Importera från fil<input type="file" id="watch-import" accept="application/json,.json"></label></div>
+ <div data-watches></div><div class="tools"><button class="secondary" type="button" hidden data-js data-export>Exportera</button><label class="secondary file-label" hidden data-js>Importera från fil<input type="file" id="watch-import" accept="application/json,.json"></label></div>
  <p class="meta">Exporten sparar bevakningar och listnamn i en JSON-fil. Vid import behålls dina befintliga bevakningar.</p></section>
  <template id="catalog">${items.map(r=>`<div data-entry="${esc(r.extern_id||r.id)}">${anyCard(r)}</div>`).join('')}</template>
  <template id="events">${events.map(r=>`<div data-entry="${esc(r.id)}">${caseCard(r)}</div>`).join('')}</template>`;
@@ -127,7 +127,7 @@ async function correctionPage(db,params){
  <p>Anteckningen skickas inte någonstans. Den ändrar inga uppgifter eller statusar i Demokratikollen.</p>
  <div class="notes"><label>Ärende och källhänvisning<textarea id="reference" rows="6" maxlength="3000">${esc(reference)}</textarea></label>
  <label>Vad behöver kontrolleras?<textarea id="correction" rows="5" maxlength="4000"></textarea></label>
- <button type="button" data-note data-case="${esc(row?.id||'')}">Ladda ner notering</button></div></section>`;
+ <noscript>JavaScript krävs för att ladda ner noteringen.</noscript><button type="button" hidden data-js data-note data-case="${esc(row?.id||'')}">Ladda ner notering</button></div></section>`;
 }
 
 // Generate a blank review sheet on demand without recording a review.
@@ -168,7 +168,7 @@ async function auditPage(db,id){
  const seen=new Set();
  const all=[...rows,...docs].filter(r=>!seen.has(r.id)&&seen.add(r.id));
  const intro='<p class="meta">Dina bedömningar sparas bara i den här webbläsaren. De ändrar varken källtext eller granskningsstatus. Exportera journalen innan du rensar webbläsarens data.</p><noscript>JavaScript krävs för att spara lokala bedömningar.</noscript>';
- const exportBtn='<button type="button" class="secondary" data-journal>Exportera journal</button>';
+ const exportBtn='<button type="button" class="secondary" hidden data-js data-journal>Exportera journal</button>';
  if(!id)return {title:'Granskningscentral',body:heading('Egen granskning','Granskningscentral','Jämför uppgifterna med originalen och dokumentera din bedömning.')+intro+
  `<section class="searchpanel audit" data-queue><div class="section-title"><h2>Arbetslista</h2>${exportBtn}</div>
  <div class="filters"><label>Sök i listan<input type="search" placeholder="Ämne eller nummer" id="aq"></label>
@@ -205,10 +205,10 @@ async function auditPage(db,id){
  `<div class="tools">${link(r.extern_id?nationalUrl(r):casePath(id),'Visa hela posten')}${exportBtn}</div>
  <div class="audit-grid"><section data-sources><h2>Jämför med originalet</h2>${content}</section>
  <aside class="side"><h2>Min bedömning</h2>${intro}
- <form class="notes" data-audit="${esc(id)}" data-number="${esc(number)}">
+ <form class="notes" hidden data-js data-audit="${esc(id)}" data-number="${esc(number)}">
  <label>Samlat utfall<select required id="opinion"><option value="">Välj utfall</option>${outcomes.map(x=>`<option>${x}</option>`).join('')}</select></label>
  <label>Granskare<input required maxlength="80" id="by" placeholder="Namn eller initialer"></label>
  <label>Anteckning<textarea rows="5" id="memo" maxlength="4000" placeholder="Ange gärna paragraf, sida och vad du har jämfört."></textarea></label>
- <button>Spara bedömning</button></form>
+ <button hidden data-js>Spara bedömning</button></form>
  <div id="journal-history"></div></aside></div>`};
 }
