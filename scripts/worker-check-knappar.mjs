@@ -99,6 +99,39 @@ await check('JSON-svaren är oförändrade',async()=>{
  assert.equal(get.headers.get('allow'),'POST');
 });
 
+// Tom databas: raden riksdagen saknas i registret. Då kan inget sparas, och inget får hämtas.
+await check('källknapparna utan Riksdagen i registret ger ett begripligt svar och ingen hämtning',async()=>{
+ let hamtningar=0;
+ const avstangt=globalThis.fetch;
+ globalThis.fetch=()=>{hamtningar++;throw Error('nätverk i prov')};
+ try{
+  for(const [path,back] of [['/api/kallkontroll','/kallor#kallkontroll'],['/api/riksdagsimport','/nationellt#dokument']]){
+   const body=await framed(await call(path,{method:'POST',headers:{...html,origin:root}}),409,back);
+   assert.match(body,/Riksdagen saknas i källregistret/,path);
+   const json=await call(path,{method:'POST',headers:{accept:'application/json',origin:root}});
+   assert.equal(json.status,409,path);
+   assert.match((await json.json()).error,/Riksdagen saknas i källregistret/,path);
+  }
+ }finally{globalThis.fetch=avstangt}
+ assert.equal(hamtningar,0,'inget får hämtas när svaret inte kan sparas');
+});
+await check('sidorna förklarar varför det inte går att hämta, och visar knappen när källan finns',async()=>{
+ const sidor=[['/kallor','/api/kallkontroll'],['/nationellt','/api/riksdagsimport']];
+ for(const [path,action] of sidor){
+  const body=await (await call(path)).text();
+  assert.ok(!body.includes('action="'+action+'"'),path+' visar en knapp som inte kan fungera');
+  assert.match(body,/Riksdagen saknas i källregistret/,path);
+ }
+ db.exec("PRAGMA query_only=OFF;INSERT INTO kalla(id,niva,namn,url,ursprung) VALUES ('riksdagen','STAT','Påhittad källa','https://prov.invalid/k','syntetiskt');PRAGMA query_only=ON");
+ try{
+  for(const [path,action] of sidor){
+   const body=await (await call(path)).text();
+   assert.ok(body.includes('action="'+action+'"'),path+' saknar knappen');
+   assert.doesNotMatch(body,/Riksdagen saknas i källregistret/,path);
+  }
+ }finally{db.exec("PRAGMA query_only=OFF;DELETE FROM kalla WHERE id='riksdagen';PRAGMA query_only=ON")}
+});
+
 // 3. Datum som inte är riktiga datum ger ett begripligt meddelande i stället för textjämförelse.
 await check('ogiltiga datum i sökningen ger ett meddelande',async()=>{
  for(const qs of ['fran=igår','till=2026-13-45','fran=2026-02-30','fran=2026-1-5','till=20260105','fran=2026-01-05x']){

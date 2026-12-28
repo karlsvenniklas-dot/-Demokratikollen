@@ -284,6 +284,11 @@ async function checkRiksdagen(db) {
   return {success,http,detail,stamp,elapsedMs:Date.now()-started};
 }
 
+// Källkontrollen och importen sparar sitt resultat på källan riksdagen. Finns den inte i registret,
+// till exempel i en tom databas, visas orsaken i stället för knappen och inget hämtas.
+const riksdagenMissing = 'Riksdagen saknas i källregistret. Därför kan inget hämtas.';
+const hasRiksdagen = async db => (await query(db,"SELECT id FROM kalla WHERE id='riksdagen'")).length>0;
+
 // POST tas bara emot med sajtens eget ursprung. Saknat Origin räknas som fel.
 const sameOrigin = (request,url) => request.headers.get('origin')===url.origin;
 
@@ -334,6 +339,7 @@ async function route(request,env) {
  if (path.startsWith('/api/ingest')) return Response.json({enabled:false},{status:404});
  if (path==='/api/riksdagsimport' && request.method==='POST') {
    if (!sameOrigin(request,url)) return Response.json({error:'Otillåtet ursprung'},{status:403});
+   if (!await hasRiksdagen(db)) return Response.json({error:riksdagenMissing},{status:409});
    const result=await importRiksdagen(db);
    return request.headers.get('accept')?.includes('application/json')
      ? Response.json(result,{status:result.result==='FEL'?502:200})
@@ -341,6 +347,7 @@ async function route(request,env) {
  }
  if (path==='/api/kallkontroll' && request.method==='POST') {
    if (!sameOrigin(request,url)) return Response.json({error:'Otillåtet ursprung'},{status:403});
+   if (!await hasRiksdagen(db)) return Response.json({error:riksdagenMissing},{status:409});
    const result=await checkRiksdagen(db);
    return request.headers.get('accept')?.includes('application/json')
      ? Response.json(result,{status:result.success?200:502})
@@ -366,7 +373,7 @@ async function route(request,env) {
    const cards=documents.map(d=>documentCard(d)).join('');
    return shell('Regeringskollen',heading('Stat','Regeringskollen','Nationella dokument från Riksdagens öppna data.')+
      `<section id="dokument"><h2>Nationella dokument</h2><p>De första sex dokumenten är ett tekniskt piloturval. Urvalet ger ingen representativ bild av riksdagens eller regeringens arbete.</p><p>Manuell import av högst två propositioner eller skrivelser, två betänkanden och två motioner per körning.</p>
-     <div class="tools">${startLink('/sok?niva=STAT','Sök bland dokumenten','search')}</div><details class="manual"><summary>Manuell import</summary><form action="/api/riksdagsimport" method="post"><button>Hämta dokument från Riksdagen</button></form></details>
+     <div class="tools">${startLink('/sok?niva=STAT','Sök bland dokumenten','search')}</div>${sources.some(s=>s.id==='riksdagen')?'<details class="manual"><summary>Manuell import</summary><form action="/api/riksdagsimport" method="post"><button>Hämta dokument från Riksdagen</button></form></details>':`<p class="meta">${riksdagenMissing}</p>`}
      ${last?`<p class="meta">Senaste import: ${date(last.tid)} · ${last.resultat==='OK'?'Genomförd':last.resultat==='DELVIS'?'Delvis genomförd':'Misslyckad'}${rawDetail?' · '+esc(rawDetail):''}</p>`:''}
      ${omitted.length?`<div class="empty"><strong>${missing}</strong><ul>${omitted.map(item=>`<li>${esc([item.label,item.designation||item.id,item.reason].filter(Boolean).join(' · '))}</li>`).join('')}</ul></div>`:''}
      ${cards||box(noData,'Nationella dokument har ännu inte lagts in.')}</section>`+
@@ -379,8 +386,8 @@ async function route(request,env) {
    <section class="lower"><article><h2>Insamlat pilotmaterial</h2><p>Välj ett område för att se källor, omfattning och tillgängliga sökloggar. Urvalet täcker delar av Halland samt dokument från Riksdagen.</p>
    <div class="source-grid">${areas.map(r=>startLink(areaPath(r)+'/kallor',areaName(r),levelIcons[r.niva])).join('')}${startLink('/nationellt#dokument','Nationella dokument','stat')}</div><p>Denna utvecklingskopia innehåller inga insamlade protokoll.</p>
    </article><article><h2>SCB:s områdesregister</h2><p>290 kommuner och 21 län, underlag hämtat 8 december 2026. Länsnamn hämtas från SCB.</p>${link(SCB_URL,'Län och kommuner i kodnummerordning')}<details><summary>Kontrollsumma för originalfilen</summary><code>231788b772f641904e9a8a5bfdc6589706e36d73ee7ccff30bdfb23cb462b50a</code></details></article></section>
-   <section id="kallkontroll"><h2>Kontrollera Riksdagens källa</h2><form action="/api/kallkontroll" method="post"><button>Hämta nu</button></form>
-   <p class="meta">Kontrollen hämtar ett JSON-svar. Den lägger inte in dokument i sökindexet.</p>${logs.length?`<p>${date(logs[0].tid)} · ${logs[0].resultat==='OK'?'Lyckad kontroll':'Kontrollen misslyckades'} · ${esc(logs[0].detalj)}</p>`:''}</section>
+   <section id="kallkontroll"><h2>Kontrollera Riksdagens källa</h2>${sources.some(s=>s.id==='riksdagen')?`<form action="/api/kallkontroll" method="post"><button>Hämta nu</button></form>
+   <p class="meta">Kontrollen hämtar ett JSON-svar. Den lägger inte in dokument i sökindexet.</p>`:`<p class="meta">${riksdagenMissing}</p>`}${logs.length?`<p>${date(logs[0].tid)} · ${logs[0].resultat==='OK'?'Lyckad kontroll':'Kontrollen misslyckades'} · ${esc(logs[0].detalj)}</p>`:''}</section>
    ${[['KOMMUN','Kommuner'],['REGION','Region'],['STAT','Stat']].map(([level,title])=>`<section id="${level}"><h2>${title}</h2>${sourceList(sources.filter(s=>s.niva===level))}</section>`).join('')}`,path);
  }
  if(path==='/bevakning') return shell('Bevakning',await watchPage(db),path);
