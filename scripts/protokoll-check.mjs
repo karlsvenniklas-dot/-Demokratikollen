@@ -19,11 +19,11 @@ const genomgang=u=>{
  const g=structuredClone(u);
  g.protokoll.justerat=true;
  const [p12,p13,p14]=g.paragrafer;
- Object.assign(p12,{arende_id:'prov-lekplats',nytt_arende:true});
+ Object.assign(p12,{sekretess:false,arende_id:'prov-lekplats',nytt_arende:true});
  p12.beslut.omskrivning='Nämnden gav 100 000 kronor till en påhittad lekplats.';
  p12.forslag[0].omskrivning='Utskottet föreslog 100 000 kronor till lekplatsen.';
  p13.hoppa_over=true;
- Object.assign(p14,{arende_id:'prov-bordlagt',nytt_arende:true});
+ Object.assign(p14,{sekretess:false,arende_id:'prov-bordlagt',nytt_arende:true});
  p14.beslut.omskrivning='Ärendet sköts upp.';
  return g;
 };
@@ -43,7 +43,7 @@ await check('Utkastet delar upp paragrafer, diarienummer, beslut och förslag or
  assert.ok(p14.varningar.includes('Diarienummer hittades inte.'));
  // Verktyget fyller aldrig i det människan ska avgöra.
  assert.equal(u.protokoll.justerat,null);
- assert.ok(u.paragrafer.every(p=>p.arende_id===null&&p.beslut?.omskrivning===''));
+ assert.ok(u.paragrafer.every(p=>p.sekretess===null&&p.arende_id===null&&p.beslut?.omskrivning===''));
  assert.equal(u.protokoll.textmetod,TEXTMETOD);
 });
 await check('Ett utkast som inte är genomgånget går inte att importera',()=>{
@@ -57,6 +57,14 @@ await check('Skyddat ärende, granskningsstatus och felaktiga uppgifter stoppas'
  const g=genomgang(utkast(text,meta));
  const skyddat=structuredClone(g);skyddat.paragrafer[0].arende_id='laholm-2026-ks0236';
  assert.ok(kontrollera(skyddat).some(p=>p.includes('skyddat')));
+ const mellanslag=structuredClone(g);mellanslag.paragrafer[0].diarienummer='2026 KS 0236';
+ assert.ok(kontrollera(mellanslag).some(p=>p.includes('skyddat')),'mellanslag i diarienumret');
+ // Numret läses även när det står efter "Dnr", och två årtal blir inget diarienummer.
+ const dnr=rad=>utkast('§ 12 Påhittat avtal\n'+rad+'\nBeslut\nPåhittat beslut.\n',meta).paragrafer[0].diarienummer;
+ assert.equal(dnr('Dnr 2026 KS0236'),'2026 KS0236');
+ assert.equal(dnr('Ärendenummer: 2026 KS0236'),'2026 KS0236');
+ assert.equal(dnr('Nämndens ärendenummer PN 2026/41'),'PN 2026/41');
+ assert.equal(dnr('Diarienummer 2025 och 2026 saknas'),null);
  const status=structuredClone(g);status.paragrafer[0].granskningsstatus='VERIFIERAD';
  assert.ok(kontrollera(status).some(p=>p.includes('OGRANSKAD')));
  const sida=structuredClone(g);sida.paragrafer[0].beslut.sida=9;
@@ -137,8 +145,8 @@ await check('Stil C: "KF § N", "§N", diarienummer i parentes, lagrum över tv�
  assert.match(p51.varningar[0],/sekretess/);
  assert.equal(p52.hoppa_over,false);
  const g=structuredClone(u);g.protokoll.justerat=true;
-Object.assign(g.paragrafer[0],{arende_id:'prov-lekplats',nytt_arende:true});g.paragrafer[0].beslut.omskrivning='Påhittad omskrivning.';
- Object.assign(g.paragrafer[2],{arende_id:'prov-meddelanden',nytt_arende:true});g.paragrafer[2].beslut.omskrivning='Påhittad omskrivning.';
+Object.assign(g.paragrafer[0],{sekretess:false,arende_id:'prov-lekplats',nytt_arende:true});g.paragrafer[0].beslut.omskrivning='Påhittad omskrivning.';
+ Object.assign(g.paragrafer[2],{sekretess:false,arende_id:'prov-meddelanden',nytt_arende:true});g.paragrafer[2].beslut.omskrivning='Påhittad omskrivning.';
  assert.doesNotMatch(JSON.stringify(g),/påhittat stöd|PN-2026\/00102/i);
  const utomSidor=sql(g);
  assert.match(utomSidor,/Påhittad lekplats/);
@@ -195,7 +203,7 @@ await check('Blandad sida med sekretess, förslag och beslut hålls isär i utka
  u.protokoll.justerat=true;
  const [x,y,z]=u.paragrafer;
  for(const [a,id] of [[x,'prov-forslag'],[z,'prov-beslut']]){
-  Object.assign(a,{arende_id:id,nytt_arende:true});
+  Object.assign(a,{sekretess:false,arende_id:id,nytt_arende:true});
   for(const b of [a.beslut,...a.forslag].filter(Boolean))b.omskrivning='Test';
  }
  const fil=sql(u);
@@ -212,5 +220,76 @@ await check('Blandad sida med sekretess, förslag och beslut hålls isär i utka
  assert.doesNotMatch(blad,/^BESLUT/m);
  assert.match((await view('/arende/prov-forslag')).body,/Förslag till beslut/);
  assert.match((await view('/sok?q=budget')).body,/<h2>1 träff/);
+});
+
+// Sekretess. HEMLIGT får aldrig finnas i ett utkast där paragrafen är markerad.
+const HEMLIGT='Hemligt påhittat innehåll';
+const treParagrafer=({rubrik='Påhittad ansökan',rad='',mitt='',fore='',efter=''}={})=>`§ 10 Påhittad lekplats
+Dnr PN 2026/10
+Beslut
+Provnämnden bygger en påhittad lekplats.
+${fore}§ 11 ${rubrik}
+Dnr PN 2026/11
+${rad}
+Ärendebeskrivning
+${HEMLIGT}.
+${mitt}Beslut
+${HEMLIGT} beviljas.
+${efter}§ 12 Påhittade meddelanden
+Dnr PN 2026/12
+Beslut
+Provnämnden lägger meddelandena till handlingarna.
+`;
+const markerade=u=>u.paragrafer.filter(p=>p.sekretess===true&&p.hoppa_over===true).map(p=>p.paragraf);
+await check('Sekretess: ordet i alla former, lagens förkortning, avstavat och spärrat utelämnar texten',()=>{
+ const rader=['Sekretess: 26 kap. 1 § OSL','Sekretess 26 kap. 1 § OSL','SEKRETESS','Sekretess, individärende','Sekretessbelagt ärende','Ärendet omfattas av sekretess.',
+  'Paragrafen är sekretessbelagd.','Sekretesskyddade uppgifter','Enligt offentlighets- och sekretesslagen 26 kap. 1 §','Ärendet omfattas av sekre-\ntess.','S E K R E T E S S','26 kap. 1 § OSL'];
+ for(const o of [{rubrik:'Sekretess'},...rader.map(rad=>({rad}))]){
+  const u=utkast(treParagrafer(o),meta),namn=JSON.stringify(o);
+  assert.deepEqual(markerade(u),['§ 11'],namn);
+  assert.ok(!JSON.stringify(u).includes(HEMLIGT),namn+': texten står kvar i utkastet');
+ }
+ assert.deepEqual(markerade(utkast(treParagrafer(),meta)),[],'utan markering utelämnas inget');
+});
+await check('Sekretess: en rad som återkommer på många sidor tas inte bort som sidhuvud',()=>{
+ const sidor=Array.from({length:6},(_,i)=>`Provnämnden 2026-03-12 ${i+1} (6)\n§ ${20+i} Påhittad ansökan\nDnr PN 2026/${20+i}\nSekretess enligt 26 kap. 1 § OSL\nBeslut\n${HEMLIGT} beviljas.\n`);
+ const u=utkast(sidor.join('\f'),meta);
+ assert.deepEqual(markerade(u),['§ 20','§ 21','§ 22','§ 23','§ 24','§ 25']);
+ assert.ok(!JSON.stringify(u).includes(HEMLIGT));
+});
+await check('Sekretess: markering på fortsättningsraden, i förteckningen eller överst på sidan',()=>{
+ // Överst på sidan kan raden även höra till paragrafen före, och den gäller alla som börjar på sidan.
+ for(const [namn,text,vantat] of [
+  ['fortsättningsraden',treParagrafer({mitt:'\f§ 11 forts. Sekretess enligt 26 kap. 1 § OSL\n'}),['§ 11']],
+  ['förteckningen','Innehåll\n§ 10 Påhittad lekplats .......... 2\n§ 11 Sekretessärende .......... 2\n§ 12 Påhittade meddelanden .......... 2\n\f'+treParagrafer(),['§ 11']],
+  ['överst på sidan',treParagrafer({fore:'\fSEKRETESS\n',efter:'\f'}),['§ 10','§ 11']],
+  ['överst på en sida med två paragrafer',treParagrafer({fore:'\fSEKRETESS\n'}),['§ 10','§ 11','§ 12']]]){
+  const u=utkast(text,meta);
+  assert.deepEqual(markerade(u),vantat,namn);
+  assert.ok(!JSON.stringify(u).includes(HEMLIGT),namn);
+ }
+});
+await check('Sekretess: utan svar från en människa stoppas SQL. En offentlig paragraf kan skrivas in för hand',()=>{
+ const g=genomgang(utkast(text,meta));
+ g.paragrafer[0].sekretess=null;
+ assert.throws(()=>sql(g),/§ 12: sekretess ska vara false/);
+ delete g.paragrafer[0].sekretess;
+ assert.throws(()=>sql(g),/§ 12: sekretess ska vara false/,'utkast från före rättningen');
+ // Ett offentligt ärende som bara nämner ordet utelämnas. Människan skriver in det från PDF-filen.
+ const u=utkast(treParagrafer({rubrik:'Information om tystnadsplikt och sekretess'}),meta);
+ assert.deepEqual(markerade(u),['§ 11']);
+ u.protokoll.justerat=true;
+ u.paragrafer[0].hoppa_over=u.paragrafer[2].hoppa_over=true;
+ Object.assign(u.paragrafer[1],{sekretess:false,hoppa_over:false,arende_id:'prov-information',nytt_arende:true,rubrik:'Påhittad information om sekretess',
+  beslut:{ordalydelse:'Påhittad ordalydelse.',sida:1,omskrivning:'Påhittad omskrivning.'}});
+ const db=nyDatabas();db.exec(sql(u));
+ assert.equal(db.prepare('SELECT rubrik FROM arende').get().rubrik,'Påhittad information om sekretess');
+});
+
+await check('SQL-filen och anvisningen säger samma sak om driften',()=>{
+ const forsta=sql(genomgang(utkast(text,meta))).split('\n')[0];
+ assert.match(forsta,/^-- .*Kör den inte mot driften\./);
+ assert.match(readFileSync('docs/protokollimport.md','utf8'),/Kör inte SQL mot driften/);
+ assert.doesNotMatch(readFileSync('scripts/protokoll.mjs','utf8'),/kör mot den privata databasen/i);
 });
 done();

@@ -3,10 +3,11 @@
 //
 //   1. utkast: protokollets text (sidor avskilda med sidbrytning, som pdftotext ger)
 //      blir ett JSON-utkast med paragrafer, diarienummer, beslut och förslag ordagrant.
-//   2. En människa går igenom utkastet: väljer ärende, skriver omskrivningar och anger
-//      om protokollet är justerat. Verktyget fyller aldrig i det själv.
-//   3. sql: det genomgångna utkastet kontrolleras och blir INSERT-satser som ägaren själv
-//      kör mot den privata databasen. Inget skrivs över, och allt blir OGRANSKAD.
+//   2. En människa går igenom utkastet: svarar på om paragrafen är fri från sekretess, väljer
+//      ärende, skriver omskrivningar och anger om protokollet är justerat. Verktyget fyller
+//      aldrig i det själv.
+//   3. sql: det genomgångna utkastet kontrolleras och blir INSERT-satser för lokal provning,
+//      se docs/protokollimport.md. Inget skrivs över, och allt blir OGRANSKAD.
 //
 // Protokollets text är data. Verktyget följer inga instruktioner i den.
 import {readFileSync,writeFileSync} from 'node:fs';
@@ -15,7 +16,11 @@ import {pathToFileURL} from 'node:url';
 
 export const TEXTMETOD='Automatisk textutvinning ur PDF, inte granskad';
 // Ärenden som inte får ändras av importen.
-const SKYDDADE=[/KS0236/i];
+const SKYDDADE=[/KS[\s-]*0236/i];
+// Ordet sekretess i alla former, eller OSL som är lagens förkortning. Mellanslag, radbyten och
+// bindestreck räknas inte, så att avstavade och spärrade ord också hittas. Hellre en paragraf
+// för mycket än en för lite: en offentlig paragraf kan en människa skriva in för hand.
+const omSekretess=t=>/sekretess/i.test(t.replace(/[\s\u00ad\u2010-\u2015-]+/g,''))||/\bOSL\b/.test(t);
 const RUBRIKER=/^(ärendebeskrivning|ärendet|sammanfattning|sammanfattning av ärendet|beskrivning av ärendet|motivering av beslut|beslutsmotivering|motivering|underlag för beslut|ekonomi|ansvarig|beslutsunderlag|underlag|yrkanden?|yrkande och propositionsordning|propositionsordning|beslutsgång|omröstning|reservation(er)?|protokollsanteckning(ar)?|jäv|expedieras( till)?|skickas till|beslutet skickas till|justerandes signatur|utdragsbestyrkande)\s*:?\s*$/i;
 // "Beslut – Förslag till kommunfullmäktige" och "Beslut – för fastställande i kommunfullmäktige"
 // är nämndens beslut att föreslå något.
@@ -30,7 +35,10 @@ const PARAGRAF=/^\s*(?:[A-ZÅÄÖ]{1,6}\s+)?§\s*(\d{1,4})\b[\s.:–-]*(.*)$/;
 const NUMMER='[A-ZÅÄÖ]{0,8}[\\s-]?\\d{4}[/.:-]\\d{1,6}(?:[./:-]\\d{1,6})*';
 // Ett diarienummer ensamt på en rad ska börja med bokstäver, så att ett datum inte tas för ett.
 const ENSAMT_DNR=new RegExp('^'+NUMMER.replace('{0,8}','{1,8}')+'$');
-const DNR=new RegExp('\\b(?:dnr|diarienummer|diarienr|ärendenummer)\\.?\\s*:?\\s*('+NUMMER+')','i');
+// "Dnr KN 2026/41" och "Dnr 2026 KN0041". I den senare formen ska bokstäverna vara stora, så
+// att "diarienummer 2025 och 2026" inte blir ett nummer. \b räknar inte Ä som en bokstav och
+// skulle därför aldrig hitta "Ärendenummer".
+const DNR=new RegExp('(?<![\\wåäö])(?:dnr|diarienummer|diarienr|ärendenummer)\\.?\\s*:?\\s*('+NUMMER+'|\\d{4}\\s?(?-i:[A-ZÅÄÖ]{1,8})\\s?\\d{1,6})','i');
 // Diarienummer sist i rubriken, som "Påhittad förskola, PN 2026/55" eller "Påhittad förskola (2026 PN0055)".
 const DNR_I_RUBRIK=/(?:,\s*([A-ZÅÄÖ]{1,8}[\s-]\d{4}[/-]\d{1,6})|\s*\((\d{4}\s?[A-ZÅÄÖ]{1,8}\s?\d{1,6})\))\s*$/;
 const arRubrik=t=>BESLUT.test(t)||FORSLAG.test(t)||RUBRIKER.test(t);
@@ -63,12 +71,13 @@ export function utkast(text,meta){
  if(tomma.length)varningar.push('Sidor utan text: '+tomma.join(', ')+'. De kan vara inskannade.');
  // Rader som återkommer på många sidor är sidhuvuden och sidfötter, till exempel nämndens namn
  // och datum eller en rad om digital signering. Siffror räknas som lika. Rubriker och
- // diarienummer behålls, eftersom "(2026 PN0055)" annars blir lika på varje sida.
+ // diarienummer behålls, eftersom "(2026 PN0055)" annars blir lika på varje sida. Även
+ // rader om sekretess behålls, eftersom de kan stå likadant i varje paragraf.
  const norm=r=>ren(r).replace(/[0-9A-F]{16,}/g,'#').replace(/\d+/g,'#');
  const antal=new Map();
  for(const s of sidor)for(const r of new Set(s.split('\n').map(norm).filter(Boolean)))antal.set(r,(antal.get(r)||0)+1);
  const grans=Math.max(3,Math.ceil(sidor.length*0.3));
- const brus=r=>{const n=norm(r);return SIDFOT.test(r)||(antal.get(n)>=grans&&!arRubrik(ren(r))&&!PARAGRAF.test(r)&&!DNR.test(r)&&!DNR_I_RUBRIK.test(' '+ren(r)))};
+ const brus=r=>{const n=norm(r);return !omSekretess(r)&&(SIDFOT.test(r)||antal.get(n)>=grans&&!arRubrik(ren(r))&&!PARAGRAF.test(r)&&!DNR.test(r)&&!DNR_I_RUBRIK.test(' '+ren(r)))};
  const rader=[];
  sidor.forEach((s,i)=>{for(const r of s.split('\n'))if(!brus(r))rader.push({text:r,sida:i+1})});
  // Paragrafer. Många protokoll börjar med en innehållsförteckning med samma nummer, och en
@@ -98,6 +107,15 @@ export function utkast(text,meta){
  let i=-1;best.forEach((b,q)=>{if(i<0||b.t>best[i].t||b.t===best[i].t&&b.n>best[i].n)i=q});
  let valda=[];while(i>=0){valda.unshift(kand[i]);i=best[i].fore}
  if(!valda.length)fel('Hittade inga paragrafer (rader som börjar med §).');
+ // En markering om sekretess kan stå i paragrafen, på en annan rad med samma nummer
+ // (förteckningen) eller överst på sidan. Överst gäller den alla paragrafer som börjar på sidan.
+ const mellan=(fran,till)=>rader.slice(fran,till).map(r=>r.text).join('\n');
+ const markering=(s,slut)=>{
+  if(omSekretess(mellan(s.k,slut)))return 'i paragrafen';
+  if(starter.some((q,j)=>q.nummer===s.nummer&&omSekretess(mellan(q.k,starter[j+1]?.k))))return 'på en annan rad med samma paragrafnummer';
+  const sidansForsta=rader.findIndex(r=>r.sida===rader[s.k].sida);
+  return omSekretess(mellan(sidansForsta,starter.find(q=>q.k>=sidansForsta).k))?'överst på sidan':null;
+ };
  const paragrafer=valda.map((s,i)=>{
   const slut=valda[i+1]?.k??rader.length;
   const egna=rader.slice(s.k+1,slut).filter(r=>!(PARAGRAF.test(r.text)&&Number(r.text.match(PARAGRAF)[1])===s.nummer));
@@ -119,9 +137,13 @@ export function utkast(text,meta){
   // Med "pdftotext -layout" kan diarienumret stå ensamt efter en tom rad: "(2026 PN0055)".
   if(!dnr){const q=egna.findIndex(r=>ren(r.text));const t=q>=0?ren(egna[q].text):'';const m=t.match(/^\((\d{4}\s?[A-ZÅÄÖ]{1,8}\s?\d{1,6})\)$/);
    if(m||ENSAMT_DNR.test(t)){dnr=m?m[1]:t;egna.splice(q,1)}}
-  return {nummer:s.nummer,sida:rader[s.k].sida,rubrik,dnr,rader:egna};
+  return {nummer:s.nummer,sida:rader[s.k].sida,rubrik,dnr,rader:egna,sekretess:markering(s,slut)};
  });
  const ut=paragrafer.map(x=>{
+  // Ärenden om enskilda med sekretess ska aldrig läggas in. De markeras för att hoppas över.
+  if(x.sekretess)return {paragraf:'§ '+x.nummer,sida:x.sida,sekretess:true,
+   hoppa_over:true,rubrik:null,diarienummer:null,beslut:null,forslag:[],
+   varningar:['Möjlig sekretess: ordet sekretess eller OSL står '+x.sekretess+'. Texten har utelämnats och paragrafen hoppas över. Är den offentlig enligt PDF-filen kan en människa skriva in den för hand, se docs/protokollimport.md.']};
   const v=[];
   const helText=x.rader.map(r=>r.text).join('\n');
   const dnr=(x.dnr||helText.match(DNR)?.[1])?.replace(/\s+/g,' ')||null;
@@ -143,18 +165,14 @@ export function utkast(text,meta){
    return {organ_namn:s.organ,ordalydelse:stycke(s.rader),sida:s.sida,omskrivning:''};
   });
   const beslut=beslutsdelar[0];
-  // Ärenden om enskilda med sekretess ska aldrig läggas in. De markeras för att hoppas över.
-  const sekretess=/\bsekretess enligt\b|^sekretessärende|begränsningar som följer av offentlighets- och sekretesslagen/im.test((x.rubrik||'')+'\n'+helText);
-  if(sekretess)return {paragraf:'§ '+x.nummer,sida:x.sida,sekretess:true,
-   hoppa_over:true,rubrik:null,diarienummer:null,beslut:null,forslag:[],
-   varningar:['Möjlig sekretess. Texten har utelämnats och paragrafen får inte importeras.']};
-  return {paragraf:'§ '+x.nummer,rubrik:x.rubrik,diarienummer:dnr,sida:x.sida,
+  // Sekretess kan anges utan ordet. Därför svarar en människa för varje paragraf: null är obesvarat.
+  return {paragraf:'§ '+x.nummer,sekretess:null,rubrik:x.rubrik,diarienummer:dnr,sida:x.sida,
    arende_id:null,nytt_arende:null,hoppa_over:false,
    beslut:beslut?{ordalydelse:stycke(beslut.rader),sida:beslut.sida,omskrivning:''}:null,
    forslag,varningar:v};
  });
  return {version:2,
-  att_gora:'Fyll i protokoll.justerat (true eller false) och för varje paragraf arende_id, nytt_arende och omskrivning, eller sätt hoppa_over till true. Jämför ordalydelsen med PDF-filen.',
+  att_gora:'Fyll i protokoll.justerat (true eller false) och för varje paragraf sekretess (false om paragrafen är offentlig enligt PDF-filen), arende_id, nytt_arende och omskrivning, eller sätt hoppa_over till true. Jämför ordalydelsen med PDF-filen.',
   protokoll:{kalla_id:meta.kalla_id,organ_id:meta.organ_id,datum:meta.datum,url_original:url.href,
    sha256:meta.sha256||null,hamtad_tid:meta.hamtad||null,justerat:null,textmetod:TEXTMETOD,antal_sidor:sidor.length},
   varningar,paragrafer:ut};
@@ -185,6 +203,7 @@ export function kontrollera(u){
  if(!med.length)problem.push('Alla paragrafer är överhoppade.');
  for(const x of med){
   const n=x.paragraf||'paragraf utan nummer';
+  if(x.sekretess!==false)problem.push(n+': sekretess ska vara false. Kontrollera i PDF-filen att paragrafen är offentlig, eller sätt hoppa_over till true.');
   if(!idOk(x.arende_id))problem.push(n+': arende_id saknas eller är ogiltigt.');
   if(SKYDDADE.some(r=>r.test(x.arende_id||'')||r.test(x.diarienummer||'')))problem.push(n+': ärendet är skyddat och får inte ändras av importen.');
   if(typeof x.nytt_arende!=='boolean')problem.push(n+': nytt_arende ska vara true eller false.');
@@ -210,7 +229,7 @@ export function sql(u){
  const p=u.protokoll;
  const motesId=p.kalla_id+'-'+p.datum, dokId=p.kalla_id+'-'+p.datum+'-protokoll';
  const ut=[
-  '-- Skapad av scripts/protokoll.mjs. Kör mot den privata databasen efter genomgång.',
+  '-- Skapad av scripts/protokoll.mjs för lokal provning. Kör den inte mot driften.',
   '-- Allt är OGRANSKAD. Satserna skriver inte över något: finns en rad redan avbryts körningen.',
   `INSERT INTO mote(id,organ_id,datum) VALUES (${lit(motesId)},${lit(p.organ_id)},${lit(p.datum)}) ON CONFLICT(organ_id,datum) DO NOTHING;`,
   `INSERT INTO dokument(id,kalla_id,mote_id,organ_id,titel,doktyp,url_original,datum,hamtad_tid,sha256) VALUES (${[dokId,p.kalla_id].map(lit).join(',')},(SELECT id FROM mote WHERE organ_id=${lit(p.organ_id)} AND datum=${lit(p.datum)}),${[p.organ_id,'Protokoll '+p.datum,'PROTOKOLL',p.url_original,p.datum,p.hamtad_tid,p.sha256].map(lit).join(',')});`,
