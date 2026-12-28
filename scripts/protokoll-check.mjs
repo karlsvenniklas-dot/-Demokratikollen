@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {utkast,kontrollera,sql,TEXTMETOD} from './protokoll.mjs';
-import {database,d1,loadWorker,viewer,suite} from './lib/prov.mjs';
+import {database,d1,loadWorker,viewer,suite,count} from './lib/prov.mjs';
 
 const text=readFileSync('tests/protokoll/pahittat-protokoll.txt','utf8');
 const meta={kalla_id:'prov-k',organ_id:'prov-kf',datum:'2026-03-12',url:'https://prov.invalid/p.pdf'};
@@ -286,6 +286,110 @@ await check('Sekretess: utan svar från en människa stoppas SQL. En offentlig p
  assert.equal(db.prepare('SELECT rubrik FROM arende').get().rubrik,'Påhittad information om sekretess');
 });
 
+// Förslag och beslut i samma ärende. Protokollen skapas med verktyget, ett ärende i varje.
+const ettArende=(typ,mening,{datum,organ='prov-kf',kalla='prov-k',nr=12,nytt=false})=>{
+ const rubrik={beslut:'Beslut',forslag:'Kommunstyrelsens förslag till beslut'}[typ];
+ const u=utkast(`§ ${nr} Påhittad simhall\nDnr PN 2026/41\n${rubrik}\n${mening}\n`,{kalla_id:kalla,organ_id:organ,datum,url:`https://prov.invalid/${kalla}-${datum}.pdf`});
+ u.protokoll.justerat=true;
+ const [p]=u.paragrafer;
+ Object.assign(p,{sekretess:false,arende_id:'prov-simhall',nytt_arende:nytt});
+ for(const x of [p.beslut,...p.forslag].filter(Boolean))x.omskrivning='Omskrivet: '+mening;
+ return sql(u);
+};
+const medStyrelse=()=>{
+ const db=nyDatabas();
+ db.exec(`INSERT INTO organ SELECT 'prov-ks',omrade_kod,'KOMMUN','Kommunstyrelsen','NAMND' FROM organ WHERE id='prov-kf';
+ INSERT INTO kalla(id,omrade_kod,niva,namn,url,ursprung) SELECT 'prov-s',omrade_kod,'KOMMUN','Provkälla 2','https://prov.invalid/s','syntetiskt' FROM kalla WHERE id='prov-k'`);
+ return db;
+};
+const avsnitt=(body,id)=>{const s=body.indexOf('<section id="'+id+'"');assert.ok(s>=0,'avsnittet '+id+' saknas');return body.slice(s,body.indexOf('</section>',s))};
+const mall=(body,id)=>{const s=body.indexOf('<template id="'+id+'"');return body.slice(s,body.indexOf('</template>',s))};
+const BESLUTET='Provnämnden bygger simhallen.',FORSLAGET='Simhallen föreslås bli större.';
+await check('Ett senare förslag döljer inte beslutet på ärendesidan, granskningsbladet, granskningssidan eller i listor',async()=>{
+ const db=nyDatabas();
+ db.exec(ettArende('beslut',BESLUTET,{datum:'2026-03-10',nytt:true}));
+ db.exec(ettArende('forslag',FORSLAGET,{datum:'2026-04-10'}));
+ const view=viewer(await loadWorker(),{DB:d1(db)});
+ const sida=(await view('/arende/prov-simhall')).body;
+ assert.ok(avsnitt(sida,'beslut').includes(BESLUTET),'beslutet saknas på ärendesidan');
+ assert.ok(!avsnitt(sida,'beslut').includes(FORSLAGET),'förslaget står under Beslut');
+ assert.ok(avsnitt(sida,'forslag').includes(FORSLAGET));
+ assert.match(sida,/<h2>Beslutsuppgifter<\/h2>/);
+ assert.match(sida,/Nyare händelse i ärendet: <a href="#forslag">Förslag till beslut · 10 apr\. 2026<\/a>/);
+ assert.equal(count(avsnitt(sida,'tidslinje'),'<article'),2);
+ assert.match(avsnitt(sida,'dokument'),/prov-k-2026-03-10\.pdf[\s\S]*prov-k-2026-04-10\.pdf/,'båda protokollen är belägg');
+ const blad=(await view('/arende/prov-simhall?blad=1')).body;
+ assert.match(blad,/^BESLUT · Provnämnden · 10 mars 2026/m);
+ assert.match(blad,/^FÖRSLAG TILL BESLUT · Kommunstyrelsen · Återges i protokoll 10 apr\. 2026/m);
+ const granska=(await view('/granska/prov-simhall')).body;
+ assert.ok(granska.includes(BESLUTET)&&granska.includes(FORSLAGET));
+ assert.match((await view('/rattelser?arende=prov-simhall')).body,/2026-03-10/,'rättelsen utgår från samma händelse');
+ // Listorna visar den senaste handlingen och säger att det finns ett beslut.
+ for(const path of ['/','/kommun/laholm','/kommun/laholm/arenden'])assert.match((await view(path)).body,/Tidigare beslut i ärendet: 10 mars 2026/,path);
+});
+await check('Samma dag: styrelsens förslag räknas som äldre än fullmäktiges beslut',async()=>{
+ const db=medStyrelse();
+ // Förslagets id sorteras efter beslutets. Ordningen får inte bero på det.
+ db.exec(ettArende('forslag',FORSLAGET,{datum:'2026-06-15',organ:'prov-ks',kalla:'prov-s',nr:80,nytt:true}));
+ db.exec(ettArende('beslut',BESLUTET,{datum:'2026-06-15',nr:50}));
+ const view=viewer(await loadWorker(),{DB:d1(db)});
+ const sida=(await view('/arende/prov-simhall')).body;
+ assert.ok(avsnitt(sida,'beslut').includes(BESLUTET));
+ assert.doesNotMatch(sida,/Nyare händelse i ärendet/);
+ // Varje händelse visas med organet vars protokoll den står i, även när ärendet hör till styrelsen.
+ assert.match(avsnitt(sida,'beslut'),/Provnämnden · 15 juni 2026 · § 50/);
+ assert.match(avsnitt(sida,'tidslinje'),/15 juni 2026 · Kommunstyrelsen · § 80[\s\S]*15 juni 2026 · Provnämnden · § 50/);
+ // Styrelsens förslag i styrelsens eget protokoll har ett känt datum.
+ assert.match(avsnitt(sida,'forslag'),/15 juni 2026 · § 80/);
+ assert.doesNotMatch(avsnitt(sida,'forslag'),/återges/i);
+ assert.match((await view('/sok?q=föreslås')).body,/Kommunstyrelsen · 15 juni 2026 · § 80/);
+ // Mötessidorna visar bara det egna protokollets innehåll, en gång.
+ for(const [kalla,forslag,beslut] of [['prov-s',1,0],['prov-k',0,1]]){
+  const mote=(await view('/mote/'+kalla+'-2026-06-15')).body;
+  assert.equal(count(mote,'href="/arende/prov-simhall#forslag"'),forslag,kalla);
+  assert.equal(count(mote,'href="/arende/prov-simhall"'),beslut,kalla);
+ }
+ for(const path of ['/kommun/laholm/arenden','/kommun/laholm'])assert.match((await view(path)).body,/Justerat beslut[\s\S]*§ 50/,path);
+ assert.match(mall((await view('/bevakning')).body,'catalog').split('</article>')[0],/Justerat beslut/,'första kortet för ärendet');
+});
+await check('Bara ett förslag: visas en gång under Bevakning och en gång bland beläggen',async()=>{
+ const db=nyDatabas();
+ db.exec(ettArende('forslag',FORSLAGET,{datum:'2026-04-10',nytt:true}));
+ const view=viewer(await loadWorker(),{DB:d1(db)});
+ assert.equal(count(mall((await view('/bevakning')).body,'events'),'<article'),1);
+ const sida=(await view('/arende/prov-simhall')).body;
+ assert.equal(count(avsnitt(sida,'dokument'),'<article'),1);
+ assert.match(sida,/<h2>Förslagsuppgifter<\/h2>/);
+ assert.doesNotMatch((await view('/kommun/laholm/arenden')).body,/Tidigare beslut/);
+});
+await check('Ett förslag som återges i beslutets protokoll får rätt källa och inget eget datum',async()=>{
+ const db=nyDatabas();
+ const u=utkast('§ 12 Påhittad simhall\nDnr PN 2026/41\nArbetsutskottets förslag till beslut\nSimhallen bör inte byggas.\nBeslut\n'+BESLUTET+'\n',meta);
+ u.protokoll.justerat=true;
+ const [p]=u.paragrafer;
+ Object.assign(p,{sekretess:false,arende_id:'prov-simhall',nytt_arende:true});
+ p.beslut.omskrivning='Simhallen byggs.';p.forslag[0].omskrivning='Utskottet ville avstå.';
+ db.exec(sql(u));
+ const view=viewer(await loadWorker(),{DB:d1(db)});
+ const sida=(await view('/arende/prov-simhall')).body;
+ assert.match(avsnitt(sida,'forslag'),/Arbetsutskottet[\s\S]*Förslag enligt protokollet från Provnämnden/);
+ assert.match(avsnitt(sida,'forslag'),/Förslaget återges i protokollet 12 mars 2026, § 12\./);
+ assert.doesNotMatch(sida,/kommunstyrelsens/i,'protokollet är inte kommunstyrelsens');
+ assert.doesNotMatch(avsnitt(sida,'tidslinje'),/Arbetsutskottet/,'utskottets eget datum är okänt');
+ const mote=(await view('/mote/prov-k-2026-03-12')).body;
+ assert.match(mote,/Arbetsutskottet · Återges i protokoll 12 mars 2026 · § 12/);
+ // Ett ord som bara står i förslaget ger förslaget som träff, inte beslutet.
+ const hits=(await view('/sok?q=avstå')).body;
+ assert.match(hits,/<h2>1 träff</);
+ assert.match(hits,/Återges i protokoll 12 mars 2026/);
+ assert.match((await view('/sok?q=simhall')).body,/<h2>2 träffar</);
+});
+await check('Ett tidigare beslut som citeras i paragrafen hamnar inte i det nya beslutet',()=>{
+ for(const rubrik of ['Tidigare beslut','Kommunfullmäktiges tidigare beslut']){
+  const [p]=utkast(`§ 12 Påhittad simhall\nDnr PN 2026/41\nBeslut\n${BESLUTET}\n${rubrik}\nProvnämnden sa nej 2024.\n`,meta).paragrafer;
+  assert.equal(p.beslut.ordalydelse,BESLUTET,rubrik);
+ }
+});
 await check('SQL-filen och anvisningen säger samma sak om driften',()=>{
  const forsta=sql(genomgang(utkast(text,meta))).split('\n')[0];
  assert.match(forsta,/^-- .*Kör den inte mot driften\./);

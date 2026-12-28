@@ -36,19 +36,29 @@ const areaPath = row => `/${row.niva === 'REGION' ? 'region' : 'kommun'}/${encod
 const query = async (db, sql, ...values) => (await db.prepare(sql).bind(...values).all()).results;
 
 // Flera belägg på samma sida ger en rad: det första (lägst id) visas, de övriga är sökbara.
-const caseSelect = `SELECT a.id,a.rubrik,a.protokollrubrik,a.diarienummer,o.namn AS organ,o.niva,o.omrade_kod,
+// Organet är det vars protokoll händelsen står i. Styrelsens förslag och fullmäktiges beslut kan
+// höra till samma ärende. Ärendets eget organ används bara när protokollets är okänt.
+const caseSelect = `SELECT a.id,a.rubrik,a.protokollrubrik,a.diarienummer,COALESCE(p.namn,o.namn) AS organ,o.niva,o.omrade_kod,
   h.id AS handelse_id,h.handelsetyp,h.datum,h.paragraf,h.sida,h.granskningsstatus,d.url_original,d.titel AS dokument,d.doktyp,d.mote_id,d.hamtad_tid,g.namn,g.slug,
   CASE WHEN h.handelsetyp='FORSLAG' THEN 'Förslag till beslut' WHEN b.justerat=1 THEN 'Justerat beslut' WHEN b.justerat=0 THEN 'Preliminärt beslut' ELSE 'Under beredning' END AS process,
   a.ur_arendebeskrivningen,b.villkor_ordagrant,b.text AS beslutstext,e.ordalydelse,e.textmetod,e.tryckt_sida,e.tryckt_slutsida,
-  (SELECT group_concat(x.ordalydelse,' … ') FROM belagg x WHERE x.objekt_typ='BESLUT' AND x.objekt_id=b.id AND x.dokument_id=d.id AND x.sida=h.sida AND x.id<>e.id) AS ovrig_ordalydelse
+  (SELECT group_concat(x.ordalydelse,' … ') FROM belagg x WHERE x.objekt_typ='BESLUT' AND x.objekt_id=b.id AND x.dokument_id=d.id AND x.sida=h.sida AND x.id<>e.id) AS ovrig_ordalydelse,
+  (SELECT max(x.datum) FROM arendehandelse x WHERE x.arende_id=a.id AND x.handelsetyp='BESLUT' AND x.datum<h.datum) AS tidigare_beslut
   FROM arende a JOIN organ o ON o.id=a.organ_id JOIN omrade g ON o.omrade_kod=g.scb_kod
   JOIN arendehandelse h ON h.arende_id=a.id JOIN dokument d ON d.id=h.dokument_id
+  ${protocolOrgan}
   LEFT JOIN beslut b ON b.handelse_id=h.id
   LEFT JOIN belagg e ON e.id=(SELECT min(x.id) FROM belagg x WHERE x.objekt_typ='BESLUT' AND x.objekt_id=b.id AND x.dokument_id=d.id AND x.sida=h.sida)`;
 // I vyer som hämtar förslagen separat ska deras händelser inte räknas igen.
 const nonProposalSelect=caseSelect+` WHERE h.handelsetyp IS NOT 'FORSLAG'`;
-// Listor över ärenden visar varje ärende en gång, med samma händelse som ärendesidan: den senaste.
-const latestEvent = `h.id=(SELECT x.id FROM arendehandelse x WHERE x.arende_id=a.id ORDER BY x.datum DESC,x.id DESC LIMIT 1)`;
+// Samma dag räknas förslaget som äldre än beslutet: styrelsen föreslår och fullmäktige beslutar.
+const newestFirst = t => `${t}.datum DESC,${t}.handelsetyp IS 'FORSLAG',${t}.id DESC`;
+// Listor över ärenden visar varje ärende en gång, med den senaste händelsen.
+const latestEvent = `h.id=(SELECT x.id FROM arendehandelse x WHERE x.arende_id=a.id ORDER BY ${newestFirst('x')} LIMIT 1)`;
+// Ärendesidan, granskningen och rättelsen utgår från det senaste beslutet, så att ett nyare förslag
+// inte döljer det. Finns inget beslut används den senaste händelsen. Raderna ska ha den senaste först.
+const caseEvents = (db,id) => query(db,caseSelect+' WHERE a.id=? ORDER BY '+newestFirst('h'),id);
+const mainEvent = rows => rows.find(r=>r.beslutstext!=null)??rows[0];
 
 // Uppgifter om enskilda källor som i dag står i koden. Samlade här så att de kan flyttas
 // till tabellerna kalla och organ när en migrering görs. Ändra bara efter offentlig källa.
@@ -156,13 +166,14 @@ async function areaPage(db, level, slug, tab) {
 }
 
 async function casePage(db,id) {
- const rows = await query(db,caseSelect+' WHERE a.id=? ORDER BY h.datum,h.id',id);
- const row = rows.at(-1);
+ const rows = await caseEvents(db,id);
+ const row = mainEvent(rows);
  if (!row) return null;
  const [proposals,connections,backlinks,municipalities,adjustments] = await Promise.all([
-   query(db,`SELECT f.*,e.ordalydelse,e.textmetod,e.tryckt_sida,e.tryckt_slutsida,d.url_original,d.datum AS källdatum,d.titel,d.doktyp,d.mote_id,m.datum AS motesdatum,d.hamtad_tid
+   query(db,`SELECT f.*,e.ordalydelse,e.textmetod,e.tryckt_sida,e.tryckt_slutsida,d.url_original,d.datum AS källdatum,d.titel,d.doktyp,d.mote_id,m.datum AS motesdatum,d.hamtad_tid,
+     f.dokument_id<>h.dokument_id AS eget_dokument,${ownDate} AS eget_datum,h.datum AS citedDate,h.paragraf AS citedSection,p.namn AS protokollorgan
      FROM forslag f JOIN arendehandelse h ON h.id=f.handelse_id
-     JOIN dokument d ON d.id=COALESCE(f.dokument_id,h.dokument_id) LEFT JOIN mote m ON m.id=d.mote_id
+     JOIN dokument d ON d.id=COALESCE(f.dokument_id,h.dokument_id) ${protocolOrgan}
      LEFT JOIN belagg e ON e.id=(SELECT min(x.id) FROM belagg x WHERE x.objekt_typ='FORSLAG' AND x.objekt_id=f.id AND x.dokument_id=d.id AND x.sida=f.sida)
      WHERE h.arende_id=? ORDER BY h.datum,f.id`,id),
    query(db,'SELECT k.kommunens_beslut, th.datum AS kommun_datum, th.paragraf AS kommun_paragraf, k.beskrivning, k.till_arende_id, target.diarienummer AS till_diarienummer, g.*, d.url_original, b.sida,b.tryckt_sida,b.tryckt_slutsida FROM arende_koppling k JOIN omrade g ON g.scb_kod=k.till_omrade_kod LEFT JOIN arende target ON target.id=k.till_arende_id LEFT JOIN arendehandelse th ON th.id=(SELECT x.id FROM arendehandelse x WHERE x.arende_id=target.id AND x.handelsetyp=\'BESLUT\' ORDER BY x.datum DESC,x.id DESC LIMIT 1) JOIN belagg b ON b.id=k.belagg_id JOIN dokument d ON d.id=b.dokument_id WHERE k.arende_id=?',id),
@@ -171,12 +182,21 @@ async function casePage(db,id) {
    query(db,`SELECT j.*,d.url_original FROM protokolljustering j JOIN dokument d ON d.id=j.dokument_id WHERE d.mote_id=? ORDER BY pdf_sida`,row.mote_id)
  ]);
  const regional=row.niva==='REGION';
- const sourcedProposals=proposals.filter(p=>p.dokument_id);
+ // Ett förslag i samma protokoll som händelsen är ingen egen händelse i tidslinjen.
+ const sourcedProposals=proposals.filter(p=>p.eget_dokument);
  const proposalEvents=sourcedProposals.filter(p=>p.motesdatum).map(p=>({
    ...p,datum:p.motesdatum,organ:p.organ_namn,
    process:'Förslag till beslut',granskningsstatus:'OGRANSKAD'
  }));
- const timeline=[...proposalEvents,...rows.filter(r=>r.handelsetyp!=='FORSLAG')].sort((a,b)=>a.datum.localeCompare(b.datum));
+ const timeline=[...proposalEvents,...[...rows].reverse()].sort((a,b)=>a.datum.localeCompare(b.datum));
+ const latest=rows[0];
+ // Varje sida i ett dokument listas en gång, beslutets först.
+ const seen=new Set();
+ const documents=[row,...rows,...sourcedProposals].filter(r=>!seen.has(pageLink(r))&&seen.add(pageLink(r)));
+ const proposalTitle=p=>p.doktyp==='TJÄNSTESKRIVELSE'?'Förslag enligt tjänsteskrivelsen':'Förslag enligt protokollet'+(p.protokollorgan?' från '+p.protokollorgan:'');
+ const proposalDate=p=>p.eget_datum?`${date(p.källdatum)} · ${p.doktyp==='TJÄNSTESKRIVELSE'?'Tjänsteskrivelse':esc(p.paragraf||missing)}`
+   :regional&&!p.dokument_id?`Förslaget återges i regionfullmäktiges protokoll ${date(p.citedDate)}, ${esc(p.citedSection||missing)}. Regionstyrelsens eget datum och paragraf: uppgift saknas.`
+   :`Förslaget återges i protokollet ${date(p.citedDate)}, ${esc(p.citedSection||missing)}.`;
  const condition=row.villkor_ordagrant ? `<section id="villkor"><h2>Villkor och kommunernas beslut</h2><blockquote>${esc(row.villkor_ordagrant)}</blockquote>
    <p>${evidenceLink(row)}</p><p>Om kommunens beslut uppfyller regionens villkor bedöms inte här.</p>
    <table><thead><tr><th scope="col">Kommun</th><th scope="col">Kommunens beslut</th></tr></thead><tbody>
@@ -194,6 +214,7 @@ async function casePage(db,id) {
    crumbs([[parent,regional?'Landstingskollen':'Kommunkollen'],[areaPath(row),areaName(row)],[areaPath(row)+'/arenden','Ärenden']])+
    `<div class="case-layout"><div class="case-heading"><p class="eyebrow">${esc(areaName(row))} · ${esc(row.diarienummer||missing)}</p>
    <h1>${esc(row.rubrik)}</h1>${statusLabel(row)}${statusNote(row)}
+   ${latest===row?'':`<p>Nyare händelse i ärendet: ${link(latest.handelsetyp==='FORSLAG'?'#forslag':'#tidslinje',latest.process+' · '+date(latest.datum))}</p>`}
    ${row.protokollrubrik?`<p><strong>Protokollets rubrik:</strong> ${esc(row.protokollrubrik)}</p>`:''}
    <div class="tools">${auditLink(id)}${watch(id,row.rubrik)}<button class="secondary" type="button" hidden data-js data-copy>${icon('link')}Kopiera länk</button><button type="button" class="secondary" hidden data-js data-print>${icon('print')}Skriv ut</button><form action="${esc(casePath(id))}" method="get"><button class="secondary" name="blad" value="1">${icon('document')}Hämta granskningsblad</button></form>${link('/rattelser?arende='+encodeURIComponent(id),'Notera fel')}</div><label data-address hidden>Markera och kopiera ärendelänken<input readonly></label></div>
    <aside class="guide"><div class="side">
@@ -205,13 +226,12 @@ async function casePage(db,id) {
    <section id="beslut"><h2>Beslut</h2>${row.beslutstext?`<article class="row">${originalText(row,'Beslut enligt protokollet')}<strong>Omskrivning av beslutet</strong><p>${esc(row.beslutstext)}</p><p class="meta">${esc(row.organ)} · ${date(row.datum)} · ${esc(row.paragraf||missing)}</p>${evidenceLink(row)}</article>`:box(missing)}</section>
    ${row.ur_arendebeskrivningen?`<section id="beskrivning"><h2>Ur ärendebeskrivningen</h2><strong>Omskrivning</strong><p>${esc(row.ur_arendebeskrivningen)}</p>${evidenceLink(row)}</section>`:''}
    ${adjustments.length?`<section id="justering"><h2>Justering</h2><p>Protokollet anger att det har justerats med digital signering.</p>${adjustments.map(j=>`<p><strong>${esc(j.etikett)} (${link(pageLink(j,j.pdf_sida),'PDF-sida '+j.pdf_sida)}):</strong> ${esc(j.uppgift)}<br><small>${j.tryckt_sida?'Protokollets sida '+j.tryckt_sida:'Protokollets sidnummer: uppgift saknas'}</small></p>`).join('')}</section>`:''}
-   <section id="forslag"><h2>Förslag</h2>${proposals.length?proposals.map(p=>`<article class="row">${statusLabel({process:'Förslag till beslut',granskningsstatus:'OGRANSKAD'})}<h3>${esc(p.organ_namn)}</h3>${originalText(p,p.doktyp==='TJÄNSTESKRIVELSE'?'Förslag enligt tjänsteskrivelsen':p.dokument_id?'Förslag enligt kommunstyrelsens protokoll':'Förslag enligt protokollet')}<strong>Omskrivning av förslaget</strong>${p.dokument_id?`<p class="meta">${date(p.källdatum)} · ${p.doktyp==='TJÄNSTESKRIVELSE'?'Tjänsteskrivelse':esc(p.paragraf||missing)+' · Kommunstyrelsens eget protokoll'}</p>`:regional?`<p class="meta">Förslaget återges i regionfullmäktiges protokoll ${date(row.datum)}, ${esc(row.paragraf)}. Regionstyrelsens eget datum och paragraf: uppgift saknas.</p>`:''}<p>${esc(p.text)}</p>${evidenceLink(p)}</article>`).join(''):box(missing)}</section>
+   <section id="forslag"><h2>Förslag</h2>${proposals.length?proposals.map(p=>`<article class="row">${statusLabel({process:'Förslag till beslut',granskningsstatus:'OGRANSKAD'})}<h3>${esc(p.organ_namn)}</h3>${originalText(p,proposalTitle(p))}<strong>Omskrivning av förslaget</strong><p class="meta">${proposalDate(p)}</p><p>${esc(p.text)}</p>${evidenceLink(p)}</article>`).join(''):box(missing)}</section>
    <section id="tidslinje"><h2>Beslutstidslinje</h2><div class="timeline">${timeline.map(r=>`<article class="row">${statusLabel(r)}<p>${date(r.datum)} · ${esc(r.organ)} · ${esc(r.paragraf||missing)}</p>${evidenceLink(r)}</article>`).join('')}</div></section>
    ${condition}${reciprocal}
    ${connections.length?`<section id="kopplingar"><h2>Kopplingar mellan nivåer</h2>${connections.map(c=>`<article class="row"><strong>Belagd i dokument</strong><p>${esc(c.beskrivning)}</p>${c.till_arende_id?'Samma avtal · '+link(casePath(c.till_arende_id),areaName(c)+' · '+(c.till_diarienummer??'Ärende')):link(areaPath(c),areaName(c))} · ${evidenceLink(c)}</article>`).join('')}</section>`:''}
 
-   <section id="dokument"><h2>Dokument och belägg</h2><article class="row">${link(pageLink(row),row.dokument+' · '+pageLabel(row))}<p class="meta">Senast hämtad: ${row.hamtad_tid?date(row.hamtad_tid):'Uppgift saknas'}</p><p>${row.mote_id?link(meetingPath(row.mote_id),'Visa mötet'):'Möte: uppgift saknas'}</p></article>
-   ${sourcedProposals.map(p=>`<article class="row">${link(pageLink(p),p.titel+' · '+pageLabel(p))}<p class="meta">Senast hämtad: ${p.hamtad_tid?date(p.hamtad_tid):'Uppgift saknas'}</p>${p.mote_id?`<p>${link(meetingPath(p.mote_id),'Visa mötet')}</p>`:''}</article>`).join('')}</section></div></div>`};
+   <section id="dokument"><h2>Dokument och belägg</h2>${documents.map(r=>`<article class="row">${link(pageLink(r),(r.dokument??r.titel)+' · '+pageLabel(r))}<p class="meta">Senast hämtad: ${r.hamtad_tid?date(r.hamtad_tid):'Uppgift saknas'}</p>${r.mote_id?`<p>${link(meetingPath(r.mote_id),'Visa mötet')}</p>`:r.eget_dokument?'':'<p>Möte: uppgift saknas</p>'}</article>`).join('')}</section></div></div>`};
 }
 
 // Statiska filer. Versionsnumret i adressen är en kontrollsumma av innehållet (FNV-1a, 32 bitar)

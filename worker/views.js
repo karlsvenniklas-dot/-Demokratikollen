@@ -56,6 +56,7 @@ function caseCard(row,terms=[],snippet=''){
  <h3><a href="${esc(href)}">${highlight(row.rubrik,terms)}</a></h3>
  ${statusLabel(row)}
  <p class="meta">${highlight(row.organ,terms)} · ${row.dateLabel||date(row.datum)} · ${highlight(row.paragraf||missing,terms)}</p>
+ ${row.tidigare_beslut&&row.beslutstext==null?`<p class="meta">Tidigare beslut i ärendet: ${date(row.tidigare_beslut)}</p>`:''}
  ${snippet}${evidenceLink(row)}</article>`;
 }
 const anyCard=r=>r.niva==='STAT'?documentCard(r,[],true):caseCard(r);
@@ -106,7 +107,8 @@ async function homePage(db,params) {
  </div></div>`;
 }
 async function watchPage(db){
- const [rows,docs,props]=await Promise.all([query(db,caseSelect),query(db,nationalSelect),query(db,proposalSelect+' WHERE f.dokument_id IS NOT NULL')]);
+ // Sidans skript visar första kortet för varje ärende. Därför står den senaste händelsen först.
+ const [rows,docs,props]=await Promise.all([query(db,caseSelect+' ORDER BY '+newestFirst('h')),query(db,nationalSelect),query(db,proposalSelect+' WHERE f.dokument_id<>h.dokument_id')]);
  const items=[...rows,...docs].sort(newest);
  const events=[...rows,...props.map(withProposalSource)].sort(newest);
  return heading('Personliga val','Bevakning','Sparas i den här webbläsaren. Inga utskick.')+`
@@ -119,7 +121,7 @@ async function watchPage(db){
  <template id="events">${events.map(r=>`<div data-entry="${esc(r.id)}">${caseCard(r)}</div>`).join('')}</template>`;
 }
 async function correctionPage(db,params){
- const [row]=await query(db,caseSelect+' WHERE a.id=? ORDER BY h.datum DESC,h.id DESC LIMIT 1',params.get('arende')||'');
+ const row=mainEvent(await caseEvents(db,params.get('arende')||''));
  const reference=row?[row.rubrik,row.diarienummer,row.organ,row.datum,row.paragraf,pageLabel(row),pageLink(row)].join('\n'):'';
  return heading('Källkontroll','Rättelser','Skriv en rättelsenotering och ladda ner den för egen granskning.')+
  `<section class="row"><h2>Rättelsenotering</h2>
@@ -132,7 +134,7 @@ async function correctionPage(db,params){
 
 // Generate a blank review sheet on demand without recording a review.
 async function reviewSheet(db,id,origin){
- const [r]=await query(db,caseSelect+' WHERE a.id=? ORDER BY h.datum DESC,h.id DESC LIMIT 1',id);
+ const r=mainEvent(await caseEvents(db,id));
  if(!r)return new Response('Ärendet saknas.',{status:404});
  const proposals=await query(db,proposalSelect+' WHERE a.id=? ORDER BY d.datum,f.id',id);
  const notes=await query(db,'SELECT j.*,d.url_original FROM protokolljustering j JOIN dokument d ON d.id=j.dokument_id WHERE d.mote_id=? ORDER BY j.pdf_sida',r.mote_id);
@@ -146,7 +148,7 @@ async function reviewSheet(db,id,origin){
  function record(row,proposal){
   const source=pageLabel(row)+'\n'+pageLink(row);
   const title=proposal?'FÖRSLAG TILL BESLUT':'BESLUT';
-  const dateText=proposal&&!row.dokument_id?'Återges i protokoll '+date(row.citedDate):date(row.datum);
+  const dateText=proposal&&!row.eget_datum?'Återges i protokoll '+date(row.citedDate):date(row.datum);
   const info=[row.organ,dateText,row.paragraf||row.citedSection||missing].join(' · ');
   const quote=row.ordalydelse?'Ordalydelse ('+(row.textmetod||'källa nedan')+')\n'+row.ordalydelse+'\n':'';
   item(title+' · '+info,quote+'Omskrivning\n'+(row.proposalText||row.beslutstext||missing),source);
@@ -163,10 +165,11 @@ const auditPath=id=>'/granska/'+encodeURIComponent(id);
 const auditLink=id=>startLink(auditPath(id),'Granska','review');
 const outcomes=['Stämmer','Behöver rättas','Kan inte avgöras'];
 async function auditPage(db,id){
- const [rows,docs]=await Promise.all([query(db,caseSelect+' ORDER BY h.datum DESC,a.id,h.id DESC'),query(db,nationalSelect+' ORDER BY d.datum DESC,d.id')]);
- // En post per ärende: den senaste händelsen, samma som ärendesidan visar.
- const seen=new Set();
- const all=[...rows,...docs].filter(r=>!seen.has(r.id)&&seen.add(r.id));
+ const [rows,docs]=await Promise.all([query(db,caseSelect+' ORDER BY '+newestFirst('h')),query(db,nationalSelect+' ORDER BY d.datum DESC,d.id')]);
+ // En post per ärende, med samma händelse som ärendesidan utgår från.
+ const byCase=new Map();
+ for(const r of rows)byCase.set(r.id,[...byCase.get(r.id)??[],r]);
+ const all=[...[...byCase.values()].map(mainEvent).sort(newest),...docs];
  const intro='<p class="meta">Dina bedömningar sparas bara i den här webbläsaren. De ändrar varken källtext eller granskningsstatus. Exportera journalen innan du rensar webbläsarens data.</p><noscript>JavaScript krävs för att spara lokala bedömningar.</noscript>';
  const exportBtn='<button type="button" class="secondary" hidden data-js data-journal>Exportera journal</button>';
  if(!id)return {title:'Granskningscentral',body:heading('Egen granskning','Granskningscentral','Jämför uppgifterna med originalen och dokumentera din bedömning.')+intro+
@@ -183,7 +186,7 @@ async function auditPage(db,id){
  const source=(url,text)=>`<a class="with-icon" target="_blank" rel="noopener noreferrer" href="${esc(url)}">${icon('document')}${esc(text)} · Ny flik</a>`;
  const block=(label,content,url,page)=>`<article class="row"><h3>${esc(label)}</h3>${content}${source(url,page)}</article>`;
  function record(x,proposal=false){
-  const when=proposal&&!x.dokument_id?'Återges i protokoll '+date(x.citedDate):date(x.datum);
+  const when=proposal&&!x.eget_datum?'Återges i protokoll '+date(x.citedDate):date(x.datum);
   return block(proposal?'Förslag till beslut':'Beslut',`<p>${esc(x.organ)} · ${when} · ${esc(x.paragraf||x.citedSection||missing)}</p>
   ${x.ordalydelse?`<strong>Ordalydelse · ${esc(x.textmetod)}</strong><blockquote>${esc(x.ordalydelse)}</blockquote>`:'<p class="meta">Ordalydelse saknas i det inlagda materialet.</p>'}
   <strong>Omskrivning</strong><p>${esc(x.proposalText||x.beslutstext||missing)}</p>`,pageLink(x),pageLabel(x));

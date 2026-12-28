@@ -8,17 +8,22 @@ function highlight(value,terms){
  const pieces=raw.split(/([\p{L}\p{N}]+)/gu);
  return pieces.map((s,i)=>i%2&&terms.some(t=>fold(s).startsWith(t))?'<mark>'+esc(s)+'</mark>':esc(s)).join('');
 }
+// Organet vars protokoll dokumentet d är. Mötets organ gäller före dokumentets.
+const protocolOrgan='LEFT JOIN mote m ON m.id=d.mote_id LEFT JOIN organ p ON p.id=COALESCE(m.organ_id,d.organ_id)';
+// Förslagets datum är känt när det har ett eget dokument eller står i det egna organets protokoll.
+// Annars återger protokollet någon annans förslag, till exempel arbetsutskottets i nämndens protokoll.
+const ownDate='(f.dokument_id<>h.dokument_id OR f.organ_namn=p.namn)';
 const proposalSelect=`SELECT a.id,a.rubrik,a.diarienummer,o.niva,o.omrade_kod,
   f.id AS proposal,f.organ_namn AS organ,f.paragraf,f.sida,f.text AS proposalText,
   e.ordalydelse,e.textmetod,e.tryckt_sida,e.tryckt_slutsida,d.url_original,d.titel AS dokument,d.doktyp,d.mote_id,
   d.datum,h.datum AS citedDate,h.paragraf AS citedSection,'OGRANSKAD' AS granskningsstatus,
-  f.dokument_id,'Förslag till beslut' AS process,
+  ${ownDate} AS eget_datum,'Förslag till beslut' AS process,
   (SELECT group_concat(x.ordalydelse,' … ') FROM belagg x WHERE x.objekt_typ='FORSLAG' AND x.objekt_id=f.id AND x.dokument_id=d.id AND x.sida=f.sida AND x.id<>e.id) AS ovrig_ordalydelse
   FROM forslag f JOIN arendehandelse h ON h.id=f.handelse_id JOIN arende a ON a.id=h.arende_id
-  JOIN organ o ON a.organ_id=o.id JOIN dokument d ON d.id=COALESCE(f.dokument_id,h.dokument_id)
+  JOIN organ o ON a.organ_id=o.id JOIN dokument d ON d.id=COALESCE(f.dokument_id,h.dokument_id) ${protocolOrgan}
   LEFT JOIN belagg e ON e.id=(SELECT min(x.id) FROM belagg x WHERE x.objekt_typ='FORSLAG' AND x.objekt_id=f.id AND x.dokument_id=d.id AND x.sida=f.sida)`;
 function withProposalSource(r){
- if(!r.dokument_id){
+ if(!r.eget_datum){
    r.dateLabel='Återges i protokoll '+date(r.citedDate);
    r.paragraf=r.paragraf||r.citedSection;
  }

@@ -21,7 +21,7 @@ const SKYDDADE=[/KS[\s-]*0236/i];
 // bindestreck räknas inte, så att avstavade och spärrade ord också hittas. Hellre en paragraf
 // för mycket än en för lite: en offentlig paragraf kan en människa skriva in för hand.
 const omSekretess=t=>/sekretess/i.test(t.replace(/[\s\u00ad\u2010-\u2015-]+/g,''))||/\bOSL\b/.test(t);
-const RUBRIKER=/^(ärendebeskrivning|ärendet|sammanfattning|sammanfattning av ärendet|beskrivning av ärendet|motivering av beslut|beslutsmotivering|motivering|underlag för beslut|ekonomi|ansvarig|beslutsunderlag|underlag|yrkanden?|yrkande och propositionsordning|propositionsordning|beslutsgång|omröstning|reservation(er)?|protokollsanteckning(ar)?|jäv|expedieras( till)?|skickas till|beslutet skickas till|justerandes signatur|utdragsbestyrkande)\s*:?\s*$/i;
+const RUBRIKER=/^((?:.{2,60}?s\s+)?tidigare beslut|ärendebeskrivning|ärendet|sammanfattning|sammanfattning av ärendet|beskrivning av ärendet|motivering av beslut|beslutsmotivering|motivering|underlag för beslut|ekonomi|ansvarig|beslutsunderlag|underlag|yrkanden?|yrkande och propositionsordning|propositionsordning|beslutsgång|omröstning|reservation(er)?|protokollsanteckning(ar)?|jäv|expedieras( till)?|skickas till|beslutet skickas till|justerandes signatur|utdragsbestyrkande)\s*:?\s*$/i;
 // "Beslut – Förslag till kommunfullmäktige" och "Beslut – för fastställande i kommunfullmäktige"
 // är nämndens beslut att föreslå något.
 const BESLUT=/^(?:(.{2,60}?)s\s+)?beslut(?:\s*[–-]\s*(?:förslag till|för fastställande i) [\wåäö ]{2,40})?\s*:?\s*$/i;
@@ -245,11 +245,12 @@ export function sql(u){
    ut.push(rad('belagg',['id','dokument_id','sida','paragraf','objekt_typ','objekt_id','ordalydelse','textmetod'],['e-b-'+h,dokId,x.beslut.sida,x.paragraf,'BESLUT','b-'+h,x.beslut.ordalydelse,p.textmetod||TEXTMETOD]));
    sok.push(x.beslut.omskrivning,x.beslut.ordalydelse);
   }
+  // Ett beslut ska inte bli sökträff på ord som bara står i förslaget. Förslaget är en egen träff.
+  if(!x.beslut)sok.push(...x.forslag.map(f=>f.omskrivning));
   x.forslag.forEach((f,i)=>{
    const id='f-'+h+'-'+(i+1);
    ut.push(rad('forslag',['id','handelse_id','organ_namn','text','sida','dokument_id','paragraf'],[id,h,f.organ_namn.trim(),f.omskrivning.trim(),f.sida,dokId,x.paragraf]));
    ut.push(rad('belagg',['id','dokument_id','sida','paragraf','objekt_typ','objekt_id','ordalydelse','textmetod'],['e-'+id,dokId,f.sida,x.paragraf,'FORSLAG',id,f.ordalydelse,p.textmetod||TEXTMETOD]));
-   sok.push(f.omskrivning);
   });
   ut.push(`INSERT INTO sok_index(titel,text,organ,omrade,handelse_id,niva) SELECT ${lit(x.rubrik)},${lit(sok.join('\n'))},o.namn,m.namn,${lit(h)},o.niva FROM organ o LEFT JOIN omrade m ON m.scb_kod=o.omrade_kod WHERE o.id=${lit(p.organ_id)};`);
  }
