@@ -12,6 +12,8 @@ npm test
 
 Det kör `scripts/build.sh`, alla `scripts/*check*.mjs` och alla `tests/pollux/*/test*.py`. Nya prov tas med automatiskt, så de behöver inte läggas till här. Gemensam hjälp för serverprov finns i `scripts/lib/prov.mjs`.
 
+Samma kommando körs automatiskt på GitHub, på Linux och Windows, vid varje ändringsförslag och när `main` ändras. Flödet finns i `.github/workflows/tester.yml`. Det publicerar ingenting och har ingen åtkomst till driften. Gröna tester ersätter inte granskning.
+
 **Windows:** använd Git for Windows. Python heter ofta `python` eller `py` i stället för `python3`. Kommandot ovan hittar Python självt och skapar vid behov en virtuell miljö med `python3` i systemets tillfälliga mapp. Hittas inget, ange sökvägen i miljövariabeln `PYTHON`. Kör du stegen ett och ett, sätt `PYTHONUTF8=1`.
 
 I testgrenen för version 23 körs 18 steg. Testerna använder syntetiska ärenden. Läs [reglerna för granskning och källprov](AGENTS.md) innan du arbetar med protokoll.
