@@ -21,6 +21,7 @@ const statusInfo={
  'Justerat beslut':'Beslutet står i ett protokoll som är justerat.',
  'Preliminärt beslut':'Beslutet står i ett protokoll som inte är justerat.',
  'Under beredning':'Inget beslut är inlagt för ärendet.',
+ 'Beslutstext saknas':'Ett beslut är registrerat, men beslutstexten är inte inlagd.',
  'Förslag till beslut':'Ett förslag till beslut. Det är inte ett beslut.',
  OGRANSKAD:'Mänsklig granskning av uppgifterna återstår.',
  VERIFIERAD:'En människa har kontrollerat uppgifterna mot källan. AI får aldrig sätta den statusen.'

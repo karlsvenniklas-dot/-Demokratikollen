@@ -20,6 +20,9 @@ export const TEXTMETOD='Automatisk textutvinning ur PDF, inte granskad';
 // skiljetecken och inledande nollor, också i neutralt prefixerade interna id:n.
 const skil='[\\s./:_\\-\\u2010-\\u2015]*';
 const skyddat=v=>typeof v==='string'&&new RegExp('(?:^|[^\\p{L}\\p{N}])(?:2026'+skil+'KS'+skil+'0*236|KS'+skil+'(?:2026'+skil+')?0*236)(?![\\p{L}\\p{N}])','iu').test(v.normalize('NFKC'));
+// I id och diarienummer kan numret vara ihopskrivet med annat, till exempel "laholm2026ks0236" och
+// "ks0236b". Där räcker det att numret inte fortsätter med en siffra.
+const skyddatFalt=v=>skyddat(v)||typeof v==='string'&&new RegExp('KS'+skil+'(?:2026'+skil+')?0*236(?!\\d)','i').test(v.normalize('NFKC'));
 // Ordet sekretess i alla former, eller OSL som är lagens förkortning. Mellanslag, radbyten och
 // bindestreck räknas inte, så att avstavade och spärrade ord också hittas. Hellre en paragraf
 // för mycket än en för lite: en offentlig paragraf kan en människa skriva in för hand.
@@ -150,9 +153,10 @@ export function utkast(text,meta){
  });
  const ut=paragrafer.map(x=>{
   // Ärenden om enskilda med sekretess ska aldrig läggas in. De markeras för att hoppas över.
-  if(x.sekretess)return {paragraf:'§ '+x.nummer,sida:x.sida,sekretess:true,
+  if(x.sekretess)return {paragraf:'§ '+x.nummer,sida:x.sida,sekretess:true,skyddat:x.skyddat,
    hoppa_over:true,rubrik:null,diarienummer:null,beslut:null,forslag:[],
-   varningar:['Möjlig sekretess: ordet sekretess eller OSL står '+x.sekretess+'. Texten har utelämnats och paragrafen hoppas över. Är den offentlig enligt PDF-filen kan en människa skriva in den för hand, se docs/protokollimport.md.']};
+   varningar:['Möjlig sekretess: ordet sekretess eller OSL står '+x.sekretess+'. Texten har utelämnats och paragrafen hoppas över. Är den offentlig enligt PDF-filen kan en människa skriva in den för hand, se docs/protokollimport.md.',
+    ...(x.skyddat?['Paragrafen nämner ett skyddat ärende. Den får inte skrivas in för hand eller importeras.']:[])]};
   const v=[];
   const helText=x.rader.map(r=>r.text).join('\n');
   const dnr=(x.dnr||helText.match(DNR)?.[1])?.replace(/\s+/g,' ')||null;
@@ -216,7 +220,8 @@ export function kontrollera(u){
   if(!paragrafOk(x.paragraf))problem.push(n+': paragraf ska vara i kanonisk form, t.ex. § 12.');
   if(x.sekretess!==false)problem.push(n+': sekretess ska vara false. Kontrollera i PDF-filen att paragrafen är offentlig, eller sätt hoppa_over till true.');
   if(!idOk(x.arende_id))problem.push(n+': arende_id saknas eller är ogiltigt.');
-  if(x.skyddat||skyddat(x.arende_id)||skyddat(x.diarienummer)||skyddat(x.rubrik))problem.push(n+': ärendet är skyddat och får inte ändras av importen.');
+  const texter=[x.rubrik,...[x.beslut,...(x.forslag||[])].flatMap(s=>s?[s.ordalydelse,s.omskrivning]:[])];
+  if(x.skyddat||skyddatFalt(x.arende_id)||skyddatFalt(x.diarienummer)||texter.some(skyddat))problem.push(n+': ärendet är skyddat och får inte ändras av importen.');
   if(typeof x.nytt_arende!=='boolean')problem.push(n+': nytt_arende ska vara true eller false.');
   if(!x.rubrik?.trim())problem.push(n+': rubrik saknas.');
   if(!Number.isInteger(x.sida)||x.sida<1||x.sida>p.antal_sidor)problem.push(n+': sidan finns inte i protokollet.');
@@ -283,12 +288,16 @@ export function importeraLokalt(db,u){
  if(db.prepare('PRAGMA foreign_keys').get().foreign_keys!==1)fel('Främmande nycklar måste kontrolleras.');
  db.exec('BEGIN IMMEDIATE');
  try{
+  // Ärenden som en tidigare paragraf i samma utkast skapar. De har redan passerat kontrollera.
+  const nya=new Set();
   for(const x of u.paragrafer.filter(x=>!x.hoppa_over)){
+   if(!x.nytt_arende&&nya.has(x.arende_id))continue;
    const mal=db.prepare('SELECT id,diarienummer FROM arende WHERE id=?').get(x.arende_id);
-   if(mal&&(skyddat(mal.id)||skyddat(mal.diarienummer)))fel(x.paragraf+': målärendet är skyddat.');
+   if(mal&&(skyddatFalt(mal.id)||skyddatFalt(mal.diarienummer)))fel(x.paragraf+': målärendet är skyddat.');
    if(!x.nytt_arende&&!mal)fel(x.paragraf+': befintligt målärende kunde inte kontrolleras.');
    if(!x.nytt_arende&&(!mal.diarienummer||typeof mal.diarienummer!=='string'||!mal.diarienummer.trim()))fel(x.paragraf+': befintligt målärende saknar diarienummer; skydd kan inte kontrolleras.');
-   if(x.nytt_arende&&mal)fel(x.paragraf+': ärende-id finns redan (UNIQUE).');
+   if(x.nytt_arende&&(mal||nya.has(x.arende_id)))fel(x.paragraf+': ärende-id finns redan (UNIQUE).');
+   if(x.nytt_arende)nya.add(x.arende_id);
   }
   db.exec(kod);
   db.exec('COMMIT');

@@ -58,4 +58,37 @@ await check('Sortering och okänt valt filter bevaras i sökformuläret',async()
  assert.match(body,/name="sort" value="aldst"/);
  assert.match(body,/<option value="Provorgan som inte finns" selected>Provorgan som inte finns \(utanför tillgängligt urval\)<\/option>/);
 });
+await check('F5: tidslinjen säger när ett förslag bara finns under Förslag',async()=>{
+ const mix=section((await view('/arende/ui-mix')).body,'Ärendets tidslinje');
+ assert.match(mix,/1 förslag visas bara under <a href="#forslag">Förslag<\/a>/);
+ assert.doesNotMatch(mix,/Provutskottet/);
+ const ensam=section((await view('/arende/ui-arende')).body,'Ärendets tidslinje');
+ assert.doesNotMatch(ensam,/visas bara under/,'förslaget är självt en händelse i tidslinjen');
+ // En tjänsteskrivelse utan möte finns inte heller i tidslinjen.
+ db.exec(`INSERT INTO dokument(id,kalla_id,organ_id,titel,doktyp,url_original,datum) VALUES ('ui-skriv','prov-ui-kalla','prov-ui-organ','Provskrivelse','TJÄNSTESKRIVELSE','https://prov.invalid/s.pdf','2026-02-01');
+ INSERT INTO forslag(id,handelse_id,organ_namn,text,sida,dokument_id) VALUES ('ui-f4','ui-b','Provförvaltningen','Skrivelsens förslag',1,'ui-skriv');`);
+ assert.match(section((await view('/arende/ui-mix')).body,'Ärendets tidslinje'),/2 förslag visas bara under/);
+});
+await check('F6: ett beslut utan beslutstext beskrivs inte som att beslut saknas',async()=>{
+ db.exec(`INSERT INTO arende(id,organ_id,diarienummer,rubrik) VALUES ('ui-textlos','prov-ui-organ','UI-PROV-3','Syntetiskt textlöst');
+ INSERT INTO arendehandelse(id,arende_id,dokument_id,datum,paragraf,sida,handelsetyp) VALUES ('ui-t','ui-textlos','ui-beslut','2026-04-15','§ 7',7,'BESLUT');`);
+ const kontroll=async()=>{
+  const {body}=await view('/arende/ui-textlos');
+  assert.match(body,/status-note"><strong>Beslutstext saknas:<\/strong> Ett beslut är registrerat/);
+  assert.match(section(body,'Beslut'),/Beslutstexten är inte inlagd/);
+  const timeline=section(body,'Ärendets tidslinje');
+  assert.match(timeline,/Ett beslut är registrerat, men beslutstexten är inte inlagd/);
+  assert.doesNotMatch(timeline,/Inget beslut finns/);
+  assert.doesNotMatch(body,/Inget beslut är inlagt/);
+ };
+ await kontroll();
+ assert.match((await view('/kommun/laholm/arenden')).body,/Beslutstext saknas/);
+ // Ett nyare förslag döljer inte att beslutet är registrerat.
+ db.exec("INSERT INTO arendehandelse(id,arende_id,dokument_id,datum,paragraf,sida,handelsetyp) VALUES ('ui-t2','ui-textlos','ui-beslut','2026-05-15','§ 8',8,'FORSLAG')");
+ await kontroll();
+ // En händelse som inte är ett beslut är fortfarande under beredning.
+ db.exec(`INSERT INTO arende(id,organ_id,diarienummer,rubrik) VALUES ('ui-bered','prov-ui-organ','UI-PROV-4','Syntetisk beredning');
+ INSERT INTO arendehandelse(id,arende_id,dokument_id,datum,paragraf,sida,handelsetyp) VALUES ('ui-t3','ui-bered','ui-beslut','2026-04-15','§ 9',9,'BEREDNING');`);
+ assert.match((await view('/arende/ui-bered')).body,/Under beredning:<\/strong> Inget beslut är inlagt/);
+});
 done();
