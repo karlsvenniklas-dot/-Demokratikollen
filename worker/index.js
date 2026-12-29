@@ -124,7 +124,7 @@ async function areaPage(db, level, slug, tab) {
   const overview=!tab;
   const [sources, cases, latestCases, meetings, related, searches, originals] = await Promise.all([
     overview||tab==='kallor' ? query(db,sourceCounts+' WHERE k.omrade_kod=? ORDER BY k.namn',area.scb_kod) : [],
-    tab==='beslutstidslinje' ? query(db,nonProposalSelect+' AND o.omrade_kod=? ORDER BY h.datum DESC,h.id LIMIT 50',area.scb_kod) : [],
+    tab==='beslutstidslinje' ? query(db,nonProposalSelect+" AND h.handelsetyp='BESLUT' AND b.id IS NOT NULL AND o.omrade_kod=? ORDER BY h.datum DESC,h.id LIMIT 50",area.scb_kod) : [],
     overview||tab==='arenden' ? query(db,caseSelect+' WHERE o.omrade_kod=? AND '+latestEvent+' ORDER BY h.datum DESC,h.id LIMIT 50',area.scb_kod) : [],
     tab==='moten' ? query(db,'SELECT m.id,m.datum,o.namn FROM mote m JOIN organ o ON o.id=m.organ_id WHERE o.omrade_kod=? ORDER BY m.datum DESC LIMIT 50',area.scb_kod) : [],
     overview ? query(db,`SELECT a.id,a.diarienummer,a.rubrik,t.id AS target,t.diarienummer AS kommun_dnr,g.namn
@@ -143,7 +143,7 @@ async function areaPage(db, level, slug, tab) {
   const content = {
     moten: meetings.length ? meetings.map(m=>`<article class="row"><h3>${link(meetingPath(m.id),m.namn)}</h3><p>${date(m.datum)}</p></article>`).join('') : box(noData,'Möten och protokoll har ännu inte lagts in.'),
     arenden: latestCases.length ? latestCases.map(r=>caseCard(r)).join('') : box(noData,'Ärenden har ännu inte lagts in.'),
-    beslutstidslinje: cases.length ? `<div class="timeline">${[...cases].reverse().map(r=>caseCard(r)).join('')}</div>` : box(noData,'Beslut har ännu inte lagts in.'),
+    beslutstidslinje: '<p class="meta">Endast registrerade beslut med beslutstext visas här, inte förslag eller andra händelser. Justerings- och granskningsstatus visas för varje beslut.</p>'+(cases.length ? `<div class="timeline">${[...cases].reverse().map(r=>caseCard(r)).join('')}</div>` : box(noData,'Beslut har ännu inte lagts in.')),
     politiker: box(missing,'Inga politikerprofiler har lagts in.'),
     statistik: box(missing,'Det finns ännu inget tillräckligt granskat underlag för statistik.'),
     valloften: box(missing,'Inga källbelagda vallöften har lagts in.'),
@@ -192,7 +192,7 @@ async function casePage(db,id) {
  const latest=rows[0];
  // Varje sida i ett dokument listas en gång, beslutets först.
  const seen=new Set();
- const documents=[row,...rows,...sourcedProposals].filter(r=>!seen.has(pageLink(r))&&seen.add(pageLink(r)));
+ const documents=[row,...rows,...proposals].filter(r=>!seen.has(pageLink(r))&&seen.add(pageLink(r)));
  const proposalTitle=p=>p.doktyp==='TJÄNSTESKRIVELSE'?'Förslag enligt tjänsteskrivelsen':'Förslag enligt protokollet'+(p.protokollorgan?' från '+p.protokollorgan:'');
  const proposalDate=p=>p.eget_datum?`${date(p.källdatum)} · ${p.doktyp==='TJÄNSTESKRIVELSE'?'Tjänsteskrivelse':esc(p.paragraf||missing)}`
    :regional&&!p.dokument_id?`Förslaget återges i regionfullmäktiges protokoll ${date(p.citedDate)}, ${esc(p.citedSection||missing)}. Regionstyrelsens eget datum och paragraf: uppgift saknas.`
@@ -208,7 +208,7 @@ async function casePage(db,id) {
    }).join('')}</tbody></table></section>` : '';
  const reciprocal=backlinks.length ? `<section id="samma"><h2>Samma avtal</h2>
    ${backlinks.map(c=>`<article class="row"><p>${esc(c.beskrivning)}</p>${link(casePath(c.id),numbered(c.diarienummer,c.rubrik))}<br>${evidenceLink(c)}</article>`).join('')}</section>` : '';
- const anchors=[['beslut','Beslut'],['beskrivning','Ur ärendebeskrivningen',!!row.ur_arendebeskrivningen],['justering','Justering',adjustments.length>0],['forslag','Förslag'],['tidslinje','Beslutstidslinje'],['villkor','Villkor och kommunernas beslut',!!condition],['samma','Samma avtal',!!reciprocal],['kopplingar','Kopplingar mellan nivåer',connections.length>0],['dokument','Dokument och belägg']];
+ const anchors=[['beslut','Beslut'],['beskrivning','Ur ärendebeskrivningen',!!row.ur_arendebeskrivningen],['justering','Justering',adjustments.length>0],['forslag','Förslag'],['tidslinje','Ärendets tidslinje'],['villkor','Villkor och kommunernas beslut',!!condition],['samma','Samma avtal',!!reciprocal],['kopplingar','Kopplingar mellan nivåer',connections.length>0],['dokument','Dokument och belägg']];
  const parent=regional?'/region':'/kommun';
  return {title:numbered(row.diarienummer,row.rubrik),active:parent,body:
    crumbs([[parent,regional?'Landstingskollen':'Kommunkollen'],[areaPath(row),areaName(row)],[areaPath(row)+'/arenden','Ärenden']])+
@@ -227,7 +227,7 @@ async function casePage(db,id) {
    ${row.ur_arendebeskrivningen?`<section id="beskrivning"><h2>Ur ärendebeskrivningen</h2><strong>Omskrivning</strong><p>${esc(row.ur_arendebeskrivningen)}</p>${evidenceLink(row)}</section>`:''}
    ${adjustments.length?`<section id="justering"><h2>Justering</h2><p>Protokollet anger att det har justerats med digital signering.</p>${adjustments.map(j=>`<p><strong>${esc(j.etikett)} (${link(pageLink(j,j.pdf_sida),'PDF-sida '+j.pdf_sida)}):</strong> ${esc(j.uppgift)}<br><small>${j.tryckt_sida?'Protokollets sida '+j.tryckt_sida:'Protokollets sidnummer: uppgift saknas'}</small></p>`).join('')}</section>`:''}
    <section id="forslag"><h2>Förslag</h2>${proposals.length?proposals.map(p=>`<article class="row">${statusLabel({process:'Förslag till beslut',granskningsstatus:'OGRANSKAD'})}<h3>${esc(p.organ_namn)}</h3>${originalText(p,proposalTitle(p))}<strong>Omskrivning av förslaget</strong><p class="meta">${proposalDate(p)}</p><p>${esc(p.text)}</p>${evidenceLink(p)}</article>`).join(''):box(missing)}</section>
-   <section id="tidslinje"><h2>Beslutstidslinje</h2><div class="timeline">${timeline.map(r=>`<article class="row">${statusLabel(r)}<p>${date(r.datum)} · ${esc(r.organ)} · ${esc(r.paragraf||missing)}</p>${evidenceLink(r)}</article>`).join('')}</div></section>
+   <section id="tidslinje"><h2>Ärendets tidslinje</h2><p class="meta">Här visas förslag, beslut och övriga dokumenterade händelser var för sig. Ett förslag är inte ett fattat beslut.</p>${rows.some(r=>r.handelsetyp==='BESLUT'&&r.beslutstext!=null)?'':'<p class="hint">Inget beslut finns i det insamlade underlaget. Det betyder inte att inget beslut har fattats.</p>'}<div class="timeline">${timeline.map(r=>`<article class="row">${statusLabel(r)}<p>${date(r.datum)} · ${esc(r.organ)} · ${esc(r.paragraf||missing)}</p>${evidenceLink(r)}</article>`).join('')}</div></section>
    ${condition}${reciprocal}
    ${connections.length?`<section id="kopplingar"><h2>Kopplingar mellan nivåer</h2>${connections.map(c=>`<article class="row"><strong>Belagd i dokument</strong><p>${esc(c.beskrivning)}</p>${c.till_arende_id?'Samma avtal · '+link(casePath(c.till_arende_id),areaName(c)+' · '+(c.till_diarienummer??'Ärende')):link(areaPath(c),areaName(c))} · ${evidenceLink(c)}</article>`).join('')}</section>`:''}
 

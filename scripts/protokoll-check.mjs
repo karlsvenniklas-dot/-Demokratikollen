@@ -2,7 +2,7 @@
 // Utkast, genomgång, SQL, minnesdatabas och sidvisning. Inget nätverk, ingen drift.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {utkast,kontrollera,sql,TEXTMETOD} from './protokoll.mjs';
+import {utkast,kontrollera,sql,importeraLokalt,TEXTMETOD} from './protokoll.mjs';
 import {database,d1,loadWorker,viewer,suite,count} from './lib/prov.mjs';
 
 const text=readFileSync('tests/protokoll/pahittat-protokoll.txt','utf8');
@@ -78,7 +78,7 @@ await check('SQL-filen läggs in, visas på sidan och kan sökas',async()=>{
  const fil=sql(genomgang(utkast(text,meta)));
  // Texten får nämna VERIFIERAD (den står i protokollet), men ingen sats sätter en status eller skriver över.
  assert.doesNotMatch(fil,/granskningsstatus|^(UPDATE|DELETE|REPLACE|INSERT OR)/m);
- db.exec(fil);
+ importeraLokalt(db,genomgang(utkast(text,meta)));
  assert.equal(db.prepare("SELECT count(*) n FROM arendehandelse").get().n,2,'§ 13 hoppades över');
  assert.equal(db.prepare("SELECT count(*) n FROM dokument_sida").get().n,0);
  assert.deepEqual(db.prepare("SELECT DISTINCT granskningsstatus g FROM arendehandelse").all().map(r=>r.g),['OGRANSKAD']);
@@ -97,16 +97,16 @@ await check('En andra körning skriver inte över, och ett befintligt möte åte
  const db=nyDatabas();
  db.prepare("INSERT INTO mote(id,organ_id,datum) VALUES ('annat-mote','prov-kf','2026-03-12')").run();
  const fil=sql(genomgang(utkast(text,meta)));
- db.exec(fil);
+ importeraLokalt(db,genomgang(utkast(text,meta)));
  assert.equal(db.prepare("SELECT mote_id m FROM dokument").get().m,'annat-mote');
- assert.throws(()=>db.exec(fil),/UNIQUE|constraint/i);
+ assert.throws(()=>importeraLokalt(db,genomgang(utkast(text,meta))),/UNIQUE|constraint/i);
  assert.equal(db.prepare("SELECT text FROM beslut WHERE id LIKE '%-p12'").get().text,'Nämnden gav 100 000 kronor till en påhittad lekplats.');
 });
 await check('Apostrofer och radbrytningar i texten bryter inte SQL-filen',()=>{
  const db=nyDatabas();
  const g=genomgang(utkast(text,meta));
  g.paragrafer[0].beslut.omskrivning="Nämnden sa 'ja'); DROP TABLE arende; --\nRad två.";
- db.exec(sql(g));
+ importeraLokalt(db,g);
  assert.equal(db.prepare("SELECT text FROM beslut WHERE id LIKE '%-p12'").get().text,"Nämnden sa 'ja'); DROP TABLE arende; --\nRad två.");
  assert.equal(db.prepare("SELECT count(*) n FROM arende").get().n,2);
 });
@@ -211,7 +211,7 @@ await check('Blandad sida med sekretess, förslag och beslut hålls isär i utka
  y.hoppa_over=false;
  assert.throws(()=>sql(u),/sekretessmarkerad/);
  const db=nyDatabas();
- db.exec(fil);
+ y.hoppa_over=true;importeraLokalt(db,u);
  assert.deepEqual(db.prepare('SELECT paragraf,handelsetyp FROM arendehandelse ORDER BY paragraf').all().map(r=>[r.paragraf,r.handelsetyp]),[['§ 60','FORSLAG'],['§ 62','BESLUT']]);
  assert.equal(db.prepare('SELECT count(*) n FROM beslut').get().n,1);
  const view=viewer(await loadWorker(),{DB:d1(db)});
@@ -282,7 +282,7 @@ await check('Sekretess: utan svar från en människa stoppas SQL. En offentlig p
  u.paragrafer[0].hoppa_over=u.paragrafer[2].hoppa_over=true;
  Object.assign(u.paragrafer[1],{sekretess:false,hoppa_over:false,arende_id:'prov-information',nytt_arende:true,rubrik:'Påhittad information om sekretess',
   beslut:{ordalydelse:'Påhittad ordalydelse.',sida:1,omskrivning:'Påhittad omskrivning.'}});
- const db=nyDatabas();db.exec(sql(u));
+ const db=nyDatabas();importeraLokalt(db,u);
  assert.equal(db.prepare('SELECT rubrik FROM arende').get().rubrik,'Påhittad information om sekretess');
 });
 
@@ -294,7 +294,7 @@ const ettArende=(typ,mening,{datum,organ='prov-kf',kalla='prov-k',nr=12,nytt=fal
  const [p]=u.paragrafer;
  Object.assign(p,{sekretess:false,arende_id:'prov-simhall',nytt_arende:nytt});
  for(const x of [p.beslut,...p.forslag].filter(Boolean))x.omskrivning='Omskrivet: '+mening;
- return sql(u);
+ return u;
 };
 const medStyrelse=()=>{
  const db=nyDatabas();
@@ -307,8 +307,8 @@ const mall=(body,id)=>{const s=body.indexOf('<template id="'+id+'"');return body
 const BESLUTET='Provnämnden bygger simhallen.',FORSLAGET='Simhallen föreslås bli större.';
 await check('Ett senare förslag döljer inte beslutet på ärendesidan, granskningsbladet, granskningssidan eller i listor',async()=>{
  const db=nyDatabas();
- db.exec(ettArende('beslut',BESLUTET,{datum:'2026-03-10',nytt:true}));
- db.exec(ettArende('forslag',FORSLAGET,{datum:'2026-04-10'}));
+ importeraLokalt(db,ettArende('beslut',BESLUTET,{datum:'2026-03-10',nytt:true}));
+ importeraLokalt(db,ettArende('forslag',FORSLAGET,{datum:'2026-04-10'}));
  const view=viewer(await loadWorker(),{DB:d1(db)});
  const sida=(await view('/arende/prov-simhall')).body;
  assert.ok(avsnitt(sida,'beslut').includes(BESLUTET),'beslutet saknas på ärendesidan');
@@ -330,8 +330,8 @@ await check('Ett senare förslag döljer inte beslutet på ärendesidan, granskn
 await check('Samma dag: styrelsens förslag räknas som äldre än fullmäktiges beslut',async()=>{
  const db=medStyrelse();
  // Förslagets id sorteras efter beslutets. Ordningen får inte bero på det.
- db.exec(ettArende('forslag',FORSLAGET,{datum:'2026-06-15',organ:'prov-ks',kalla:'prov-s',nr:80,nytt:true}));
- db.exec(ettArende('beslut',BESLUTET,{datum:'2026-06-15',nr:50}));
+ importeraLokalt(db,ettArende('forslag',FORSLAGET,{datum:'2026-06-15',organ:'prov-ks',kalla:'prov-s',nr:80,nytt:true}));
+ importeraLokalt(db,ettArende('beslut',BESLUTET,{datum:'2026-06-15',nr:50}));
  const view=viewer(await loadWorker(),{DB:d1(db)});
  const sida=(await view('/arende/prov-simhall')).body;
  assert.ok(avsnitt(sida,'beslut').includes(BESLUTET));
@@ -354,7 +354,7 @@ await check('Samma dag: styrelsens förslag räknas som äldre än fullmäktiges
 });
 await check('Bara ett förslag: visas en gång under Bevakning och en gång bland beläggen',async()=>{
  const db=nyDatabas();
- db.exec(ettArende('forslag',FORSLAGET,{datum:'2026-04-10',nytt:true}));
+ importeraLokalt(db,ettArende('forslag',FORSLAGET,{datum:'2026-04-10',nytt:true}));
  const view=viewer(await loadWorker(),{DB:d1(db)});
  assert.equal(count(mall((await view('/bevakning')).body,'events'),'<article'),1);
  const sida=(await view('/arende/prov-simhall')).body;
@@ -369,7 +369,7 @@ await check('Ett förslag som återges i beslutets protokoll får rätt källa o
  const [p]=u.paragrafer;
  Object.assign(p,{sekretess:false,arende_id:'prov-simhall',nytt_arende:true});
  p.beslut.omskrivning='Simhallen byggs.';p.forslag[0].omskrivning='Utskottet ville avstå.';
- db.exec(sql(u));
+ importeraLokalt(db,u);
  const view=viewer(await loadWorker(),{DB:d1(db)});
  const sida=(await view('/arende/prov-simhall')).body;
  assert.match(avsnitt(sida,'forslag'),/Arbetsutskottet[\s\S]*Förslag enligt protokollet från Provnämnden/);
@@ -395,5 +395,65 @@ await check('SQL-filen och anvisningen säger samma sak om driften',()=>{
  assert.match(forsta,/^-- .*Kör den inte mot driften\./);
  assert.match(readFileSync('docs/protokollimport.md','utf8'),/Kör inte SQL mot driften/);
  assert.doesNotMatch(readFileSync('scripts/protokoll.mjs','utf8'),/kör mot den privata databasen/i);
+});
+await check('Skydd även för alternativa skrivsätt och verkliga målposten',()=>{
+ for(const dnr of ['2026 KS0236','2026 KS 0236','KS 2026/236','KS 2026/0236','KS-2026-00236','2026 KS-0236']){
+  const u=utkast('§ 12 Påhittat avtal\nDnr '+dnr+'\nBeslut\nPåhittat beslut.\n',meta);
+  const p=u.paragrafer[0];u.protokoll.justerat=true;Object.assign(p,{arende_id:'prov-neutral',nytt_arende:true,sekretess:false});p.beslut.omskrivning='Test';
+  assert.throws(()=>sql(u),/skyddat/i,dnr);
+ }
+ const db=nyDatabas();
+ db.prepare("INSERT INTO arende(id,organ_id,diarienummer,rubrik) VALUES ('prov-neutral','prov-kf','KS 2026/236','Syntetiskt')").run();
+ const g=genomgang(utkast(text,meta));Object.assign(g.paragrafer[0],{arende_id:'prov-neutral',nytt_arende:false,diarienummer:null});
+ assert.throws(()=>importeraLokalt(db,g),/målärendet är skyddat/);
+ assert.equal(db.prepare('SELECT count(*) n FROM arendehandelse').get().n,0);
+ assert.equal(db.prepare('SELECT count(*) n FROM dokument').get().n,0);
+ assert.equal(db.isTransaction,false);
+ db.prepare("UPDATE arende SET diarienummer=NULL WHERE id='prov-neutral'").run();
+ assert.throws(()=>importeraLokalt(db,g),/saknar diarienummer/);
+ assert.equal(db.isTransaction,false);
+});
+await check('Atomär lokal import rullar tillbaka sena UNIQUE- och FK-fel',()=>{
+ for(const typ of ['UNIQUE','FOREIGN']){
+  const db=nyDatabas();
+  // En kollision i en sent skapad beläggsrad är senare än möte,dokument,händelse och beslut.
+  if(typ==='UNIQUE'){
+   db.exec("INSERT INTO mote(id,organ_id,datum) VALUES ('prov-mote','prov-kf','2025-01-01'); INSERT INTO dokument(id,kalla_id,mote_id,titel,doktyp,url_original,datum) VALUES ('prov-dok','prov-k','prov-mote','Test','PROTOKOLL','https://prov.invalid/old.pdf','2025-01-01'); INSERT INTO belagg(id,dokument_id,sida,objekt_typ,objekt_id) VALUES ('e-b-prov-k-2026-03-12-protokoll-p14','prov-dok',1,'BESLUT','neutral')");
+  }else{
+   // En sen, deterministisk FK-kollision via ett syntetiskt triggerprov.
+   db.exec("CREATE TABLE prov_fk(x TEXT REFERENCES arende(id)); CREATE TRIGGER prov_fk_fel AFTER INSERT ON beslut BEGIN INSERT INTO prov_fk VALUES ('okant-arende'); END");
+  }
+  const tabeller=['mote','dokument','arende','arendehandelse','beslut','forslag','belagg','sok_index'];
+  const snap=()=>tabeller.map(t=>db.prepare('SELECT * FROM '+t).all());
+  const fore=snap();const g=genomgang(utkast(text,meta));
+  assert.throws(()=>importeraLokalt(db,g),new RegExp(typ+'|constraint','i'));
+  assert.deepEqual(snap(),fore);assert.equal(db.isTransaction,false);
+ }
+});
+await check('SQL-exporten är icke körbar även med radbrytningar i data',()=>{
+ const db=nyDatabas();const g=genomgang(utkast(text,meta));g.paragrafer[0].beslut.omskrivning='Rad ett\nDROP TABLE arende;\nRad två';
+ const preview=sql(g);assert.ok(preview.split('\n').every(r=>r.startsWith('-- ')));
+ db.exec(preview);assert.equal(db.prepare('SELECT count(*) n FROM dokument').get().n,0);
+});
+await check('OSL i gemener, särskrivet och punktform identifieras med ordgränser',()=>{
+ for(const mark of ['osl','O S L','O.S.L.','O\nS\nL'])assert.deepEqual(markerade(utkast(treParagrafer({rubrik:mark}),meta)),['§ 11'],mark);
+ assert.deepEqual(markerade(utkast(treParagrafer({rubrik:'Oslo eller koslig'}),meta)),[]);
+});
+await check('Ogiltiga kalenderdatum ger ett begripligt fel, inte RangeError',()=>{
+ for(const d of ['2026-99-99','2026-00-01','2026-02-29','2026-02-30']){
+  assert.throws(()=>utkast(text,{...meta,datum:d}),e=>e.anvandarfel===true&&/riktigt datum/.test(e.message),d);
+  const g=genomgang(utkast(text,meta));g.protokoll.datum=d;assert.ok(kontrollera(g).some(e=>e.includes('protokoll.datum')),d);
+ }
+ assert.equal(utkast(text,{...meta,datum:'2024-02-29'}).protokoll.datum,'2024-02-29');
+});
+await check('Källadress måste även efter redigering vara HTTPS utan användaruppgifter',()=>{
+ for(const url of ['http://prov.invalid','https://namn:losen@prov.invalid','javascript:alert(1)','mailto:prov@invalid','']){
+  const g=genomgang(utkast(text,meta));g.protokoll.url_original=url;assert.throws(()=>sql(g),/url_original/,url);
+ }
+});
+await check('Kanoniska paragrafnummer hindrar att skilda utkastvärden blir samma händelse-id',()=>{
+ for(const nr of ['§12','§ 012','12','§ 12 bis','§ 1/2','']){
+  const g=genomgang(utkast(text,meta));g.paragrafer[0].paragraf=nr;assert.throws(()=>sql(g),/kanonisk form/,nr);
+ }
 });
 done();

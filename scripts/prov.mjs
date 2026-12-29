@@ -2,13 +2,28 @@
 // Nya prov tas med automatiskt: scripts/*check*.mjs och tests/pollux/*/test*.py.
 // Endast lokala minnesprov. Inget nätverk och ingen drift.
 import {spawnSync} from 'node:child_process';
-import {existsSync,mkdirSync,copyFileSync,readdirSync} from 'node:fs';
+import {existsSync,mkdirSync,copyFileSync,readdirSync,writeFileSync} from 'node:fs';
 import {join,dirname,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {python} from './lib/prov.mjs';
 
 const windows=process.platform==='win32';
 const env={...process.env,PYTHONUTF8:'1'};
+// Valfri lokal, maskinläsbar testrapport för oberoende granskning. Inga loggar, miljövariabler,
+// källtexter eller privata data kopieras in. Använd en separat fil utanför kodarkivet.
+const cli=process.argv.slice(2);
+if(cli.length>1||cli.length===1&&!cli[0].startsWith('--rapport=')){
+ console.error('Användning: npm test -- --rapport=/absolut/sökväg/testrapport.json');process.exit(2);
+}
+const reportPath=cli[0]?.slice('--rapport='.length);
+if(cli.length&&!reportPath){console.error('Rapportens filnamn saknas.');process.exit(2);}
+if(reportPath&&existsSync(reportPath)){console.error('Rapportfilen finns redan; välj ett nytt namn.');process.exit(2);}
+const startedAt=new Date().toISOString();
+const gitText=(...args)=>{const r=spawnSync('git',args,{encoding:'utf8'});return r.status===0?r.stdout.trim():null};
+// Läs endast Git-metadata, inte innehållet i några ändrade filer.
+const revision=gitText('rev-parse','HEAD');
+const dirty=gitText('status','--porcelain');
+
 
 // build.sh och äldre prov anropar python3. Finns det inte (vanligt på Windows) skapas en
 // virtuell miljö i systemets tillfälliga mapp, där python3 pekar på samma Python 3.
@@ -48,12 +63,20 @@ const results=[];
 for (const [cmd,args] of steps) {
  const label=(cmd===process.execPath?'node':cmd.endsWith('bash.exe')?'bash':cmd)+' '+args.join(' ');
  console.log('\n$ '+label);
+ const t0=performance.now();
  const r=spawnSync(cmd,args,{stdio:'inherit',env});
- results.push([label,r.status===0]);
+ results.push({step:label,passed:r.status===0,exit_code:r.status,signal:r.signal??null,elapsed_ms:Math.round(performance.now()-t0)});
  if (label.startsWith('bash scripts/build.sh') && r.status!==0) break;
 }
 console.log('\nSammanfattning');
-for (const [label,ok] of results) console.log((ok?'OK  ':'FEL ')+label);
-const failed=results.filter(([,ok])=>!ok).length;
-console.log(failed?failed+' av '+results.length+' steg misslyckades':'Alla '+results.length+' steg gick igenom');
-process.exit(failed?1:0);
+for (const {step,passed} of results) console.log((passed?'OK  ':'FEL ')+step);
+const failed=results.filter(r=>!r.passed).length;
+const skipped=steps.length-results.length;
+console.log(failed?failed+' av '+results.length+' körda steg misslyckades':'Alla '+results.length+' steg gick igenom');
+if(skipped)console.log(skipped+' återstående steg hoppades över.');
+if(reportPath){
+ const report={schema_version:1,scope:'lokala syntetiska tester; inte drift eller faktagranskning',revision,dirty:dirty===null?null:dirty.length>0,platform:process.platform,node:process.version,started_at:startedAt,finished_at:new Date().toISOString(),planned:steps.length,executed:results.length,passed:results.length-failed,failed,skipped,steps:results};
+ try{writeFileSync(reportPath,JSON.stringify(report,null,2)+'\n',{encoding:'utf8',flag:'wx'});console.log('Lokal testrapport sparad.');}
+ catch(e){console.error('Kunde inte spara testrapporten: '+(e.code??'okänt fel'));process.exit(2);}
+}
+process.exit(failed||skipped?1:0);

@@ -56,6 +56,7 @@ function caseCard(row,terms=[],snippet=''){
  <h3><a href="${esc(href)}">${highlight(row.rubrik,terms)}</a></h3>
  ${statusLabel(row)}
  <p class="meta">${highlight(row.organ,terms)} · ${row.dateLabel||date(row.datum)} · ${highlight(row.paragraf||missing,terms)}</p>
+ ${row.proposal&&!row.eget_datum?'<p class="meta">Förslagets eget datum är inte belagt i underlaget. Datumet ovan gäller protokollet där det återges.</p>':''}
  ${row.tidigare_beslut&&row.beslutstext==null?`<p class="meta">Tidigare beslut i ärendet: ${date(row.tidigare_beslut)}</p>`:''}
  ${snippet}${evidenceLink(row)}</article>`;
 }

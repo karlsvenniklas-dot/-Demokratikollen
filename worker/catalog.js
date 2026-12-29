@@ -16,7 +16,7 @@ const ownDate='(f.dokument_id<>h.dokument_id OR f.organ_namn=p.namn)';
 const proposalSelect=`SELECT a.id,a.rubrik,a.diarienummer,o.niva,o.omrade_kod,
   f.id AS proposal,f.organ_namn AS organ,f.paragraf,f.sida,f.text AS proposalText,
   e.ordalydelse,e.textmetod,e.tryckt_sida,e.tryckt_slutsida,d.url_original,d.titel AS dokument,d.doktyp,d.mote_id,
-  d.datum,h.datum AS citedDate,h.paragraf AS citedSection,'OGRANSKAD' AS granskningsstatus,
+  CASE WHEN COALESCE(f.dokument_id,h.dokument_id)=h.dokument_id THEN COALESCE(h.datum,d.datum) ELSE d.datum END AS datum,h.datum AS citedDate,h.paragraf AS citedSection,'OGRANSKAD' AS granskningsstatus,
   ${ownDate} AS eget_datum,'Förslag till beslut' AS process,
   (SELECT group_concat(x.ordalydelse,' … ') FROM belagg x WHERE x.objekt_typ='FORSLAG' AND x.objekt_id=f.id AND x.dokument_id=d.id AND x.sida=f.sida AND x.id<>e.id) AS ovrig_ordalydelse
   FROM forslag f JOIN arendehandelse h ON h.id=f.handelse_id JOIN arende a ON a.id=h.arende_id
@@ -116,7 +116,8 @@ async function searchPage(db,params) {
  };
  const select=k=>{
   const [label,choices]=labels[k];
-  return `<label>${label}<select name="${k}"><option value="">Alla</option>${choices.map(([val,s])=>`<option value="${esc(val)}"${val===values[k]?' selected':''}>${esc(s)}</option>`).join('')}</select></label>`;
+  const unknown=values[k]&&!choices.some(([val])=>val===values[k]);
+  return `<label>${label}<select name="${k}"><option value="">Alla</option>${unknown?`<option value="${esc(values[k])}" selected>${esc(values[k])} (utanför tillgängligt urval)</option>`: ''}${choices.map(([val,s])=>`<option value="${esc(val)}"${val===values[k]?' selected':''}>${esc(s)}</option>`).join('')}</select></label>`;
  };
  const results=all.map(r=>matchRecord(r,tokens,fold(term),ranks.get(r.handelse_id),areasByCode.get(r.omrade_kod))).filter(Boolean);
  // Inga träffar med filter: räkna träffarna utan filter, så att besökaren ser om filtren är orsaken.
@@ -139,6 +140,7 @@ async function searchPage(db,params) {
  };
  const cards=results.slice((page-1)*pageSize,page*pageSize).map(r=>r.niva==='STAT'?documentCard(r,tokens):caseCard(r,tokens,excerpt(r,tokens))).join('');
  return heading('Kommun, region och stat','Sök i Demokratikollen')+`<form class="searchpanel" action="/sok" role="search">
+ ${sort!=='relevans'?`<input type="hidden" name="sort" value="${esc(sort)}">`: ''}
  <div class="quicksearch">${icon('search',22)}<label class="sr" for="sokord">Sökord</label><input id="sokord" type="search" name="q" maxlength="160" placeholder="Ämne eller nummer" value="${esc(term)}"><button>Sök</button></div>
  <details ${active.length?'open':''}><summary>${icon('filter')} Filter${active.length?' ('+active.length+')':''}</summary>
  <div class="filters">${Object.keys(labels).map(select).join('')}

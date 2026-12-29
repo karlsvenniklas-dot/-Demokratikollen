@@ -1,5 +1,5 @@
 // Importverktyg för kommunala protokoll i två steg. Verktyget hämtar ingenting och skriver
-// inte till någon databas. Det läser en textfil och skriver ett utkast eller en SQL-fil.
+// inte till någon driftdatabas. SQL visas som förhandsgranskning; lokal provning sker i minnet.
 //
 //   1. utkast: protokollets text (sidor avskilda med sidbrytning, som pdftotext ger)
 //      blir ett JSON-utkast med paragrafer, diarienummer, beslut och förslag ordagrant.
@@ -16,11 +16,14 @@ import {pathToFileURL} from 'node:url';
 
 export const TEXTMETOD='Automatisk textutvinning ur PDF, inte granskad';
 // Ärenden som inte får ändras av importen.
-const SKYDDADE=[/KS[\s-]*0236/i];
+// Överblockera hellre än att missa ett skyddat diarienummer. Acceptera år före/efter KS,
+// skiljetecken och inledande nollor, också i neutralt prefixerade interna id:n.
+const skil='[\\s./:_\\-\\u2010-\\u2015]*';
+const skyddat=v=>typeof v==='string'&&new RegExp('(?:^|[^\\p{L}\\p{N}])(?:2026'+skil+'KS'+skil+'0*236|KS'+skil+'(?:2026'+skil+')?0*236)(?![\\p{L}\\p{N}])','iu').test(v.normalize('NFKC'));
 // Ordet sekretess i alla former, eller OSL som är lagens förkortning. Mellanslag, radbyten och
 // bindestreck räknas inte, så att avstavade och spärrade ord också hittas. Hellre en paragraf
 // för mycket än en för lite: en offentlig paragraf kan en människa skriva in för hand.
-const omSekretess=t=>/sekretess/i.test(t.replace(/[\s\u00ad\u2010-\u2015-]+/g,''))||/\bOSL\b/.test(t);
+const omSekretess=t=>/sekretess/i.test(t.replace(/[\s\u00ad\u2010-\u2015-]+/g,''))||/(?<![\p{L}\p{N}])O[\s.\u00b7]*S[\s.\u00b7]*L(?![\p{L}\p{N}])/iu.test(t);
 const RUBRIKER=/^((?:.{2,60}?s\s+)?tidigare beslut|ärendebeskrivning|ärendet|sammanfattning|sammanfattning av ärendet|beskrivning av ärendet|motivering av beslut|beslutsmotivering|motivering|underlag för beslut|ekonomi|ansvarig|beslutsunderlag|underlag|yrkanden?|yrkande och propositionsordning|propositionsordning|beslutsgång|omröstning|reservation(er)?|protokollsanteckning(ar)?|jäv|expedieras( till)?|skickas till|beslutet skickas till|justerandes signatur|utdragsbestyrkande)\s*:?\s*$/i;
 // "Beslut – Förslag till kommunfullmäktige" och "Beslut – för fastställande i kommunfullmäktige"
 // är nämndens beslut att föreslå något.
@@ -44,7 +47,13 @@ const DNR_I_RUBRIK=/(?:,\s*([A-ZÅÄÖ]{1,8}[\s-]\d{4}[/-]\d{1,6})|\s*\((\d{4}\s
 const arRubrik=t=>BESLUT.test(t)||FORSLAG.test(t)||RUBRIKER.test(t);
 
 const fel=text=>{throw Object.assign(new Error(text),{anvandarfel:true})};
-const datumOk=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
+const datumOk=v=>{
+ if(typeof v!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(v))return false;
+ const dag=new Date(v+'T00:00:00Z');return !Number.isNaN(dag.getTime())&&dag.toISOString().slice(0,10)===v;
+};
+const urlOk=v=>{try{const u=new URL(v);return typeof v==='string'&&u.protocol==='https:'&&!!u.hostname&&!u.username&&!u.password}catch{return false}};
+const paragrafOk=v=>typeof v==='string'&&/^§ (?:0|[1-9]\d{0,3})$/.test(v);
+
 const idOk=v=>typeof v==='string'&&/^[a-z0-9][a-z0-9-]{0,80}$/.test(v);
 const ren=s=>s.replace(/\r/g,'').replace(/[ \t]+/g,' ').trim();
 const stycke=rader=>rader.join('\n').replace(/\n{3,}/g,'\n\n').trim();
@@ -59,7 +68,7 @@ export function utkast(text,meta){
  for(const k of ['kalla_id','organ_id'])if(!idOk(meta[k]))fel(`--${k.replace('_id','')} saknas eller är ogiltigt (små bokstäver, siffror och bindestreck).`);
  if(!datumOk(meta.datum))fel('--datum ska vara ett riktigt datum i formen ÅÅÅÅ-MM-DD.');
  let url;try{url=new URL(meta.url)}catch{fel('--url ska vara protokollets adress.')}
- if(url.protocol!=='https:')fel('--url ska börja med https://.');
+ if(!urlOk(meta.url))fel('--url ska vara en https-adress utan användaruppgifter.');
  const sidor=text.replace(/\r\n?/g,'\n').split('\f');
  if(sidor.length>1&&!sidor.at(-1).trim())sidor.pop();
  if(!sidor.some(s=>s.trim()))fel('Texten är tom. Är PDF-filen inskannad? Då behövs textigenkänning först, och den ska granskas.');
@@ -137,7 +146,7 @@ export function utkast(text,meta){
   // Med "pdftotext -layout" kan diarienumret stå ensamt efter en tom rad: "(2026 PN0055)".
   if(!dnr){const q=egna.findIndex(r=>ren(r.text));const t=q>=0?ren(egna[q].text):'';const m=t.match(/^\((\d{4}\s?[A-ZÅÄÖ]{1,8}\s?\d{1,6})\)$/);
    if(m||ENSAMT_DNR.test(t)){dnr=m?m[1]:t;egna.splice(q,1)}}
-  return {nummer:s.nummer,sida:rader[s.k].sida,rubrik,dnr,rader:egna,sekretess:markering(s,slut)};
+  return {nummer:s.nummer,sida:rader[s.k].sida,rubrik,dnr,rader:egna,skyddat:skyddat(mellan(s.k,slut)),sekretess:markering(s,slut)};
  });
  const ut=paragrafer.map(x=>{
   // Ärenden om enskilda med sekretess ska aldrig läggas in. De markeras för att hoppas över.
@@ -166,7 +175,7 @@ export function utkast(text,meta){
   });
   const beslut=beslutsdelar[0];
   // Sekretess kan anges utan ordet. Därför svarar en människa för varje paragraf: null är obesvarat.
-  return {paragraf:'§ '+x.nummer,sekretess:null,rubrik:x.rubrik,diarienummer:dnr,sida:x.sida,
+  return {paragraf:'§ '+x.nummer,sekretess:null,skyddat:x.skyddat||skyddat(dnr),rubrik:x.rubrik,diarienummer:dnr,sida:x.sida,
    arende_id:null,nytt_arende:null,hoppa_over:false,
    beslut:beslut?{ordalydelse:stycke(beslut.rader),sida:beslut.sida,omskrivning:''}:null,
    forslag,varningar:v};
@@ -191,6 +200,7 @@ export function kontrollera(u){
  if(typeof p.justerat!=='boolean')problem.push('protokoll.justerat ska vara true eller false. Kontrollera protokollets justering.');
  if(!idOk(p.kalla_id)||!idOk(p.organ_id))problem.push('protokoll.kalla_id och organ_id ska vara giltiga id.');
  if(!datumOk(p.datum))problem.push('protokoll.datum ska vara ÅÅÅÅ-MM-DD.');
+ if(!urlOk(p.url_original))problem.push('protokoll.url_original ska vara en https-adress utan användaruppgifter.');
  if(p.sha256!==null&&!/^[0-9a-f]{64}$/.test(p.sha256||''))problem.push('protokoll.sha256 ska vara 64 hexadecimala tecken eller null.');
  if(p.hamtad_tid!==null&&isNaN(Date.parse(p.hamtad_tid)))problem.push('protokoll.hamtad_tid ska vara en tid eller null.');
  if(!Number.isSafeInteger(p.antal_sidor)||p.antal_sidor<1)problem.push('Ogiltigt sidantal.');
@@ -203,9 +213,10 @@ export function kontrollera(u){
  if(!med.length)problem.push('Alla paragrafer är överhoppade.');
  for(const x of med){
   const n=x.paragraf||'paragraf utan nummer';
+  if(!paragrafOk(x.paragraf))problem.push(n+': paragraf ska vara i kanonisk form, t.ex. § 12.');
   if(x.sekretess!==false)problem.push(n+': sekretess ska vara false. Kontrollera i PDF-filen att paragrafen är offentlig, eller sätt hoppa_over till true.');
   if(!idOk(x.arende_id))problem.push(n+': arende_id saknas eller är ogiltigt.');
-  if(SKYDDADE.some(r=>r.test(x.arende_id||'')||r.test(x.diarienummer||'')))problem.push(n+': ärendet är skyddat och får inte ändras av importen.');
+  if(x.skyddat||skyddat(x.arende_id)||skyddat(x.diarienummer)||skyddat(x.rubrik))problem.push(n+': ärendet är skyddat och får inte ändras av importen.');
   if(typeof x.nytt_arende!=='boolean')problem.push(n+': nytt_arende ska vara true eller false.');
   if(!x.rubrik?.trim())problem.push(n+': rubrik saknas.');
   if(!Number.isInteger(x.sida)||x.sida<1||x.sida>p.antal_sidor)problem.push(n+': sidan finns inte i protokollet.');
@@ -223,7 +234,7 @@ export function kontrollera(u){
  return problem;
 }
 
-export function sql(u){
+function satser(u){
  const problem=kontrollera(u);
  if(problem.length)fel('Utkastet kan inte importeras än:\n- '+problem.join('\n- '));
  const p=u.protokoll;
@@ -256,6 +267,37 @@ export function sql(u){
  }
  return ut.join('\n')+'\n';
 }
+
+// En förhandsgranskning är avsiktligt ofarlig att öppna i en SQL-klient.
+// Även radbrytningar inuti strängar kommenteras. Bara importeraLokalt kör satserna.
+export function sql(u){
+ return satser(u).split('\n').map(rad=>'-- '+rad).join('\n');
+}
+
+// Endast en lokal SQLite-minnesdatabas. Kontroll av målpost sker efter att transaktionen
+// öppnats och före första INSERT. Även sena FK-/UNIQUE-fel återställs.
+export function importeraLokalt(db,u){
+ const kod=satser(u);
+ if(typeof db?.location!=='function'||db.location()!==null||db.isTransaction)fel('Lokal provning kräver en egen SQLite-minnesdatabas utan aktiv transaktion.');
+ db.exec('PRAGMA foreign_keys=ON');
+ if(db.prepare('PRAGMA foreign_keys').get().foreign_keys!==1)fel('Främmande nycklar måste kontrolleras.');
+ db.exec('BEGIN IMMEDIATE');
+ try{
+  for(const x of u.paragrafer.filter(x=>!x.hoppa_over)){
+   const mal=db.prepare('SELECT id,diarienummer FROM arende WHERE id=?').get(x.arende_id);
+   if(mal&&(skyddat(mal.id)||skyddat(mal.diarienummer)))fel(x.paragraf+': målärendet är skyddat.');
+   if(!x.nytt_arende&&!mal)fel(x.paragraf+': befintligt målärende kunde inte kontrolleras.');
+   if(!x.nytt_arende&&(!mal.diarienummer||typeof mal.diarienummer!=='string'||!mal.diarienummer.trim()))fel(x.paragraf+': befintligt målärende saknar diarienummer; skydd kan inte kontrolleras.');
+   if(x.nytt_arende&&mal)fel(x.paragraf+': ärende-id finns redan (UNIQUE).');
+  }
+  db.exec(kod);
+  db.exec('COMMIT');
+ }catch(e){
+  if(db.isTransaction)db.exec('ROLLBACK');
+  throw e;
+ }
+}
+
 
 function flaggor(args){
  const ut={};

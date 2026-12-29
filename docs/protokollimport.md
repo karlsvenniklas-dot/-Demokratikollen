@@ -1,6 +1,6 @@
 # Importera ett kommunalt protokoll
 
-`scripts/protokoll.mjs` gör om texten i ett protokoll till SQL för databasen. Verktyget hämtar ingenting från nätet och skriver inte till någon databas. Den här testgrenen är avsedd för lokal provning.
+`scripts/protokoll.mjs` gör om texten i ett protokoll till SQL för databasen. Verktyget hämtar ingenting från nätet och skriver inte till driftens databas. SQL-exporten är en kommenterad förhandsgranskning. Den här testgrenen är avsedd för lokal provning.
 
 Arkivet är offentligt. Lägg aldrig riktiga protokoll, utkast eller SQL-filer här. Arbeta i en mapp utanför arkivet.
 
@@ -25,7 +25,7 @@ Arkivet är offentligt. Lägg aldrig riktiga protokoll, utkast eller SQL-filer h
 
    `node scripts/protokoll.mjs kontrollera utkast.json` visar vad som återstår.
 
-4. **SQL.** `node scripts/protokoll.mjs sql utkast.json --ut import.sql`. Granska filen lokalt. Kör inte SQL mot driften.
+4. **SQL.** `node scripts/protokoll.mjs sql utkast.json --ut import.sql`. Granska filen lokalt. Varje rad i filen är en kommentar, inte körbar SQL. Kör inte SQL mot driften. För att prova import i den lokala syntetiska minnesdatabasen används `importeraLokalt(db, utkast)` från testkod; detta är den enda understödda exekveringsvägen. Den validerar målpost och kör hela importen i en transaktion med rollback vid fel.
 
 ## Utkast i version 2
 
@@ -38,7 +38,8 @@ Ett förslag utan beslut får händelsetypen `FORSLAG`, även när protokollet �
 - Allt läggs in som **OGRANSKAD**. Utkastet får inte innehålla en granskningsstatus. En import är ingen granskning, och AI får aldrig verifiera.
 - Beslut och förslag läggs in var för sig. Ordalydelsen sparas som belägg med textmetoden "Automatisk textutvinning ur PDF, inte granskad", och omskrivningen sparas separat.
 - Inget skrivs över. Finns en rad redan avbryts körningen. Ett möte som redan finns för samma organ och dag återanvänds.
-- Ärendet 2026 KS0236 kan inte ändras med verktyget. Numret känns igen när det skrivs 2026 KS0236 eller 2026 KS 0236. Skrivs det på något annat sätt, till exempel KS0236, 2026 KS-0236 eller KS 2026/236, måste den som går igenom utkastet själv hoppa över paragrafen.
+- Skyddet för ärendet 2026 KS0236 omfattar vanliga varianter (t.ex. KS 2026/236, KS-2026-00236 och 2026 KS-0236), samt faktiska målpostens diarienummer i den lokala minnesdatabasen. Ett befintligt mål som saknas eller saknar kontrollerbart diarienummer stoppas. Kontrollera alltid andra möjliga skrivsätt manuellt.
+- Ogiltiga kalenderdatum avvisas tydligt. Redigerade utkast måste behålla en HTTPS-källadress utan inloggningsuppgifter och kanoniska paragrafnummer (t.ex. § 12); det förhindrar sammanfallande händelse-id.
 - Okända värden, till exempel diarienummer som inte står i texten, sparas som tomma och fylls inte i.
 - Protokollets text är data. Står det en uppmaning i texten följs den inte.
 
@@ -47,7 +48,7 @@ Ett förslag utan beslut får händelsetypen `FORSLAG`, även när protokollet �
 - Rubrikerna känns igen efter vanliga mönster: "§ 12", "Dnr", "… beslut", "Beslut – Förslag till …", "… förslag till beslut", "… förslag" och "Förslag till beslut på sammanträdet". Avvikande protokoll ger varningar och måste rättas för hand.
 - En innehållsförteckning med samma paragrafnummer hoppas över. Rader som återkommer på många sidor, som sidhuvud, datum och rader om digital signering, tas bort.
 - Förslag som lades på sammanträdet saknar organ. Den som går igenom utkastet anger vem som lade dem.
-- Står ordet sekretess i någon form, eller OSL, i en paragraf utelämnas rubrik, diarienummer och innehåll. Detsamma gäller om ordet står i innehållsförteckningen för paragrafen eller överst på sidan där den börjar. Paragrafen markeras med `sekretess: true` och `hoppa_over: true`. SQL stoppas om en markerad paragraf väljs för import.
+- Står ordet sekretess i någon form, eller OSL (även gemener, särskrivning eller punktform), i en paragraf utelämnas rubrik, diarienummer och innehåll. Detsamma gäller om ordet står i innehållsförteckningen för paragrafen eller överst på sidan där den börjar. Paragrafen markeras med `sekretess: true` och `hoppa_over: true`. SQL stoppas om en markerad paragraf väljs för import.
 - Även offentliga paragrafer som bara nämner sekretess utelämnas. Visar PDF-filen att paragrafen är offentlig kan en människa skriva in den för hand: sätt `sekretess` och `hoppa_over` till `false`, fyll i `arende_id`, `nytt_arende`, `rubrik` och `diarienummer`, och skriv `beslut` som `{"ordalydelse": "…", "sida": 3, "omskrivning": "…"}`.
 - Sekretess som anges utan de orden upptäcks inte, till exempel "uppgifterna visas inte av integritetsskäl". Därför stoppas SQL tills en människa har svarat `sekretess: false` för varje paragraf som ska med.
 - Saknar PDF-filen teckentabell blir texten kontrolltecken. Då stoppar verktyget, precis som för en inskannad fil.
@@ -55,7 +56,7 @@ Ett förslag utan beslut får händelsetypen `FORSLAG`, även när protokollet �
 - En paragraf som är "omedelbart justerad, se separat protokoll" har inget beslut i det här protokollet. Den får en varning om att beslutet står i det andra protokollet.
 - Tryckta sidnummer läses inte ut. PDF-sidnumret används.
 - Bilagor, närvaro, omröstningar och reservationer läses inte in.
-- D1 kör inte filen som en transaktion. Avbryts körningen halvvägs finns de första raderna kvar. Kontrollera och ta bort dem, eller kör om efter rättning.
+- Den atomära körvägen är verifierad enbart för lokal SQLite i minnet. Ingen körning mot D1 eller annan driftmiljö ingår eller är tillåten.
 
 ## Provat på riktiga protokoll
 
