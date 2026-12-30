@@ -14,7 +14,7 @@ Det kör `scripts/build.sh`, alla `scripts/*check*.mjs` och alla `tests/pollux/*
 
 **Windows:** använd Git for Windows. Python heter ofta `python` eller `py` i stället för `python3`. Kommandot ovan hittar Python självt och skapar vid behov en virtuell miljö med `python3` i systemets tillfälliga mapp. Hittas inget, ange sökvägen i miljövariabeln `PYTHON`. Kör du stegen ett och ett, sätt `PYTHONUTF8=1`.
 
-I testgrenen för version 23 körs 18 steg. Testerna använder syntetiska ärenden. Läs [reglerna för granskning och källprov](AGENTS.md) innan du arbetar med protokoll.
+I testgrenen för version 23 körs 19 steg. Testerna använder syntetiska ärenden. Läs [reglerna för granskning och källprov](AGENTS.md) innan du arbetar med protokoll.
 
 Ändra källfiler i worker/. Bygget skapar dist/ lokalt. Testet i scripts/check.mjs bygger upp en databas i minnet med SCB:s geografiska register och provar sidvisning utan insamlade ärenden. Kör inga externa importer. Se [protokollverktyget](docs/protokollimport.md) för lokala prov. Ingen driftimport ingår. Skicka aldrig privata underlag, driftuppgifter eller databasfiler till detta arkiv, dess ärenden eller ändringsförslag.
 

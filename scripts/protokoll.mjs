@@ -20,6 +20,9 @@ export const TEXTMETOD='Automatisk textutvinning ur PDF, inte granskad';
 // skiljetecken och inledande nollor, också i neutralt prefixerade interna id:n.
 const skil='[\\s./:_\\-\\u2010-\\u2015]*';
 const skyddat=v=>typeof v==='string'&&new RegExp('(?:^|[^\\p{L}\\p{N}])(?:2026'+skil+'KS'+skil+'0*236|KS'+skil+'(?:2026'+skil+')?0*236)(?![\\p{L}\\p{N}])','iu').test(v.normalize('NFKC'));
+// I id och diarienummer kan numret vara ihopskrivet med annat, till exempel "laholm2026ks0236" och
+// "ks0236b". Där räcker det att numret inte fortsätter med en siffra.
+const skyddatFalt=v=>skyddat(v)||typeof v==='string'&&new RegExp('KS'+skil+'(?:2026'+skil+')?0*236(?!\\d)','i').test(v.normalize('NFKC'));
 // Ordet sekretess i alla former, eller OSL som är lagens förkortning. Mellanslag, radbyten och
 // bindestreck räknas inte, så att avstavade och spärrade ord också hittas. Hellre en paragraf
 // för mycket än en för lite: en offentlig paragraf kan en människa skriva in för hand.
@@ -54,6 +57,12 @@ const datumOk=v=>{
 const urlOk=v=>{try{const u=new URL(v);return typeof v==='string'&&u.protocol==='https:'&&!!u.hostname&&!u.username&&!u.password}catch{return false}};
 const paragrafOk=v=>typeof v==='string'&&/^§ (?:0|[1-9]\d{0,3})$/.test(v);
 
+// Samma diarienummer kan skrivas "PN 2026/41" och "2026 PN0041". Formen används bara för att jämföra.
+const dnrForm=v=>{
+ const t=String(v??'').normalize('NFKC').toUpperCase().trim();
+ const m=t.match(/^([A-ZÅÄÖ]*)[\s./:_-]*(\d{4})[\s./:_-]+0*(\d+)$/),n=t.match(/^(\d{4})[\s./:_-]*([A-ZÅÄÖ]+)[\s./:_-]*0*(\d+)$/);
+ return m?m[1]+' '+m[2]+'/'+m[3]:n?n[2]+' '+n[1]+'/'+n[3]:t.replace(/\s+/g,' ');
+};
 const idOk=v=>typeof v==='string'&&/^[a-z0-9][a-z0-9-]{0,80}$/.test(v);
 const ren=s=>s.replace(/\r/g,'').replace(/[ \t]+/g,' ').trim();
 const stycke=rader=>rader.join('\n').replace(/\n{3,}/g,'\n\n').trim();
@@ -81,12 +90,12 @@ export function utkast(text,meta){
  // Rader som återkommer på många sidor är sidhuvuden och sidfötter, till exempel nämndens namn
  // och datum eller en rad om digital signering. Siffror räknas som lika. Rubriker och
  // diarienummer behålls, eftersom "(2026 PN0055)" annars blir lika på varje sida. Även
- // rader om sekretess behålls, eftersom de kan stå likadant i varje paragraf.
+ // rader om sekretess eller ett skyddat ärende behålls, eftersom de kan stå likadant i varje paragraf.
  const norm=r=>ren(r).replace(/[0-9A-F]{16,}/g,'#').replace(/\d+/g,'#');
  const antal=new Map();
  for(const s of sidor)for(const r of new Set(s.split('\n').map(norm).filter(Boolean)))antal.set(r,(antal.get(r)||0)+1);
  const grans=Math.max(3,Math.ceil(sidor.length*0.3));
- const brus=r=>{const n=norm(r);return !omSekretess(r)&&(SIDFOT.test(r)||antal.get(n)>=grans&&!arRubrik(ren(r))&&!PARAGRAF.test(r)&&!DNR.test(r)&&!DNR_I_RUBRIK.test(' '+ren(r)))};
+ const brus=r=>{const n=norm(r);return !omSekretess(r)&&!skyddat(r)&&(SIDFOT.test(r)||antal.get(n)>=grans&&!arRubrik(ren(r))&&!PARAGRAF.test(r)&&!DNR.test(r)&&!DNR_I_RUBRIK.test(' '+ren(r)))};
  const rader=[];
  sidor.forEach((s,i)=>{for(const r of s.split('\n'))if(!brus(r))rader.push({text:r,sida:i+1})});
  // Paragrafer. Många protokoll börjar med en innehållsförteckning med samma nummer, och en
@@ -116,14 +125,15 @@ export function utkast(text,meta){
  let i=-1;best.forEach((b,q)=>{if(i<0||b.t>best[i].t||b.t===best[i].t&&b.n>best[i].n)i=q});
  let valda=[];while(i>=0){valda.unshift(kand[i]);i=best[i].fore}
  if(!valda.length)fel('Hittade inga paragrafer (rader som börjar med §).');
- // En markering om sekretess kan stå i paragrafen, på en annan rad med samma nummer
- // (förteckningen) eller överst på sidan. Överst gäller den alla paragrafer som börjar på sidan.
+ // En markering om sekretess eller ett skyddat ärende kan stå i paragrafen, på en annan rad med
+ // samma nummer (förteckningen) eller överst på sidan. Överst gäller den alla paragrafer som
+ // börjar på sidan.
  const mellan=(fran,till)=>rader.slice(fran,till).map(r=>r.text).join('\n');
- const markering=(s,slut)=>{
-  if(omSekretess(mellan(s.k,slut)))return 'i paragrafen';
-  if(starter.some((q,j)=>q.nummer===s.nummer&&omSekretess(mellan(q.k,starter[j+1]?.k))))return 'på en annan rad med samma paragrafnummer';
+ const markering=(s,slut,finns)=>{
+  if(finns(mellan(s.k,slut)))return 'i paragrafen';
+  if(starter.some((q,j)=>q.nummer===s.nummer&&finns(mellan(q.k,starter[j+1]?.k))))return 'på en annan rad med samma paragrafnummer';
   const sidansForsta=rader.findIndex(r=>r.sida===rader[s.k].sida);
-  return omSekretess(mellan(sidansForsta,starter.find(q=>q.k>=sidansForsta).k))?'överst på sidan':null;
+  return finns(mellan(sidansForsta,starter.find(q=>q.k>=sidansForsta).k))?'överst på sidan':null;
  };
  const paragrafer=valda.map((s,i)=>{
   const slut=valda[i+1]?.k??rader.length;
@@ -146,14 +156,16 @@ export function utkast(text,meta){
   // Med "pdftotext -layout" kan diarienumret stå ensamt efter en tom rad: "(2026 PN0055)".
   if(!dnr){const q=egna.findIndex(r=>ren(r.text));const t=q>=0?ren(egna[q].text):'';const m=t.match(/^\((\d{4}\s?[A-ZÅÄÖ]{1,8}\s?\d{1,6})\)$/);
    if(m||ENSAMT_DNR.test(t)){dnr=m?m[1]:t;egna.splice(q,1)}}
-  return {nummer:s.nummer,sida:rader[s.k].sida,rubrik,dnr,rader:egna,skyddat:skyddat(mellan(s.k,slut)),sekretess:markering(s,slut)};
+  return {nummer:s.nummer,sida:rader[s.k].sida,rubrik,dnr,rader:egna,skyddat:markering(s,slut,skyddat),sekretess:markering(s,slut,omSekretess)};
  });
  const ut=paragrafer.map(x=>{
+  const skyddsvarning=x.skyddat?['Ett skyddat ärende nämns '+x.skyddat+'. Paragrafen får inte skrivas in för hand eller importeras.']:[];
   // Ärenden om enskilda med sekretess ska aldrig läggas in. De markeras för att hoppas över.
-  if(x.sekretess)return {paragraf:'§ '+x.nummer,sida:x.sida,sekretess:true,
+  if(x.sekretess)return {paragraf:'§ '+x.nummer,sida:x.sida,sekretess:true,skyddat:!!x.skyddat,
    hoppa_over:true,rubrik:null,diarienummer:null,beslut:null,forslag:[],
-   varningar:['Möjlig sekretess: ordet sekretess eller OSL står '+x.sekretess+'. Texten har utelämnats och paragrafen hoppas över. Är den offentlig enligt PDF-filen kan en människa skriva in den för hand, se docs/protokollimport.md.']};
-  const v=[];
+   varningar:['Möjlig sekretess: ordet sekretess eller OSL står '+x.sekretess+'. Texten har utelämnats och paragrafen hoppas över. Är den offentlig enligt PDF-filen kan en människa skriva in den för hand, se docs/protokollimport.md.',
+    ...skyddsvarning]};
+  const v=[...skyddsvarning];
   const helText=x.rader.map(r=>r.text).join('\n');
   const dnr=(x.dnr||helText.match(DNR)?.[1])?.replace(/\s+/g,' ')||null;
   if(!dnr)v.push('Diarienummer hittades inte.');
@@ -175,7 +187,7 @@ export function utkast(text,meta){
   });
   const beslut=beslutsdelar[0];
   // Sekretess kan anges utan ordet. Därför svarar en människa för varje paragraf: null är obesvarat.
-  return {paragraf:'§ '+x.nummer,sekretess:null,skyddat:x.skyddat||skyddat(dnr),rubrik:x.rubrik,diarienummer:dnr,sida:x.sida,
+  return {paragraf:'§ '+x.nummer,sekretess:null,skyddat:!!x.skyddat||skyddat(dnr),rubrik:x.rubrik,diarienummer:dnr,sida:x.sida,
    arende_id:null,nytt_arende:null,hoppa_over:false,
    beslut:beslut?{ordalydelse:stycke(beslut.rader),sida:beslut.sida,omskrivning:''}:null,
    forslag,varningar:v};
@@ -216,7 +228,8 @@ export function kontrollera(u){
   if(!paragrafOk(x.paragraf))problem.push(n+': paragraf ska vara i kanonisk form, t.ex. § 12.');
   if(x.sekretess!==false)problem.push(n+': sekretess ska vara false. Kontrollera i PDF-filen att paragrafen är offentlig, eller sätt hoppa_over till true.');
   if(!idOk(x.arende_id))problem.push(n+': arende_id saknas eller är ogiltigt.');
-  if(x.skyddat||skyddat(x.arende_id)||skyddat(x.diarienummer)||skyddat(x.rubrik))problem.push(n+': ärendet är skyddat och får inte ändras av importen.');
+  const texter=[x.rubrik,...[x.beslut,...(x.forslag||[])].flatMap(s=>s?[s.ordalydelse,s.omskrivning]:[])];
+  if(x.skyddat||skyddatFalt(x.arende_id)||skyddatFalt(x.diarienummer)||texter.some(skyddat))problem.push(n+': ärendet är skyddat och får inte ändras av importen.');
   if(typeof x.nytt_arende!=='boolean')problem.push(n+': nytt_arende ska vara true eller false.');
   if(!x.rubrik?.trim())problem.push(n+': rubrik saknas.');
   if(!Number.isInteger(x.sida)||x.sida<1||x.sida>p.antal_sidor)problem.push(n+': sidan finns inte i protokollet.');
@@ -231,6 +244,14 @@ export function kontrollera(u){
  }
  const ids=med.map(x=>x.paragraf);
  if(new Set(ids).size!==ids.length)problem.push('Samma paragraf finns flera gånger bland de paragrafer som importeras.');
+ // Paragrafer i samma ärende ska ha samma diarienummer. Ett okänt nummer är ingen motsägelse.
+ const nummer=new Map();
+ for(const x of med){
+  if(!idOk(x.arende_id)||!dnrForm(x.diarienummer))continue;
+  const forst=nummer.get(x.arende_id);
+  if(!forst)nummer.set(x.arende_id,x);
+  else if(dnrForm(forst.diarienummer)!==dnrForm(x.diarienummer))problem.push(forst.paragraf+' och '+x.paragraf+': samma arende_id men olika diarienummer ('+forst.diarienummer+' och '+x.diarienummer+'). Kontrollera mot PDF-filen vilket ärende paragrafen hör till.');
+ }
  return problem;
 }
 
@@ -283,12 +304,16 @@ export function importeraLokalt(db,u){
  if(db.prepare('PRAGMA foreign_keys').get().foreign_keys!==1)fel('Främmande nycklar måste kontrolleras.');
  db.exec('BEGIN IMMEDIATE');
  try{
+  // Ärenden som en tidigare paragraf i samma utkast skapar. De har redan passerat kontrollera.
+  const nya=new Set();
   for(const x of u.paragrafer.filter(x=>!x.hoppa_over)){
+   if(!x.nytt_arende&&nya.has(x.arende_id))continue;
    const mal=db.prepare('SELECT id,diarienummer FROM arende WHERE id=?').get(x.arende_id);
-   if(mal&&(skyddat(mal.id)||skyddat(mal.diarienummer)))fel(x.paragraf+': målärendet är skyddat.');
+   if(mal&&(skyddatFalt(mal.id)||skyddatFalt(mal.diarienummer)))fel(x.paragraf+': målärendet är skyddat.');
    if(!x.nytt_arende&&!mal)fel(x.paragraf+': befintligt målärende kunde inte kontrolleras.');
    if(!x.nytt_arende&&(!mal.diarienummer||typeof mal.diarienummer!=='string'||!mal.diarienummer.trim()))fel(x.paragraf+': befintligt målärende saknar diarienummer; skydd kan inte kontrolleras.');
-   if(x.nytt_arende&&mal)fel(x.paragraf+': ärende-id finns redan (UNIQUE).');
+   if(x.nytt_arende&&(mal||nya.has(x.arende_id)))fel(x.paragraf+': ärende-id finns redan (UNIQUE).');
+   if(x.nytt_arende)nya.add(x.arende_id);
   }
   db.exec(kod);
   db.exec('COMMIT');

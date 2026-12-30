@@ -456,4 +456,114 @@ await check('Kanoniska paragrafnummer hindrar att skilda utkastvärden blir samm
   const g=genomgang(utkast(text,meta));g.paragrafer[0].paragraf=nr;assert.throws(()=>sql(g),/kanonisk form/,nr);
  }
 });
+await check('F1: det skyddade ärendets id stoppas även ihopskrivet, med prefix eller med bokstav efter',()=>{
+ const g=genomgang(utkast(text,meta));
+ const problem=falt=>{const k=structuredClone(g);Object.assign(k.paragrafer[0],falt);return kontrollera(k).some(p=>p.includes('skyddat'))};
+ for(const id of ['laholm-2026-ks0236','laholm2026ks0236','laholm-2026ks0236','laholmks0236','ks0236b','laholmks2026-236'])
+  assert.ok(problem({arende_id:id,diarienummer:null}),id);
+ assert.ok(problem({diarienummer:'LKS0236'}),'diarienummer med prefix');
+ // Andra nummer ska inte fastna.
+ for(const id of ['laholm-2026-ks0235','laholm-2026-ks2360','laholm-2026-ks02361','laholm-2025-ks1236','prov-lekplats'])
+  assert.ok(!problem({arende_id:id}),id);
+ // Samma kontroll gäller målposten i databasen.
+ const db=nyDatabas();
+ db.prepare("INSERT INTO arende(id,organ_id,diarienummer,rubrik) VALUES ('prov-neutral','prov-kf','LKS0236','Syntetiskt')").run();
+ Object.assign(g.paragrafer[0],{arende_id:'prov-neutral',nytt_arende:false});
+ assert.throws(()=>importeraLokalt(db,g),/målärendet är skyddat/);
+});
+await check('F2: skyddet finns kvar när paragrafen också är sekretessmarkerad',()=>{
+ const u=utkast('§ 12 Påhittat avtal om sekretess\nDnr KS 2026/236\nBeslut\nPåhittat beslut.\n\n§ 13 Påhittad sekretess\nDnr PN 2026/41\nBeslut\nPåhittat beslut.\n',meta);
+ const [p,annan]=u.paragrafer;
+ assert.equal(p.sekretess,true);assert.equal(p.skyddat,true);assert.equal(annan.skyddat,false);
+ assert.ok(p.varningar.some(v=>v.includes('skyddat ärende')));
+ assert.equal(p.diarienummer,null,'texten är fortfarande utelämnad');
+ // En människa skriver in paragrafen för hand och lämnar diarienumret tomt.
+ u.protokoll.justerat=true;
+ Object.assign(p,{sekretess:false,hoppa_over:false,arende_id:'prov-neutral',nytt_arende:true,rubrik:'Påhittat avtal',
+  beslut:{ordalydelse:'Påhittat beslut.',sida:1,omskrivning:'Påhittat.'}});
+ const db=nyDatabas();
+ assert.throws(()=>importeraLokalt(db,u),/skyddat/);
+ assert.equal(db.prepare('SELECT count(*) n FROM arende').get().n,0);
+});
+await check('F2: numret stoppas även när det bara står i ordalydelse eller omskrivning',()=>{
+ const g=genomgang(utkast(text,meta));
+ for(const andra of [p=>{p.beslut.ordalydelse='Se KS 2026/236.'},p=>{p.beslut.omskrivning='Se 2026 KS0236.'},p=>{p.forslag[0].ordalydelse='Se KS 2026/236.'},p=>{p.forslag[0].omskrivning='Se KS-2026-00236.'}]){
+  const k=structuredClone(g);andra(k.paragrafer[0]);
+  assert.ok(kontrollera(k).some(p=>p.startsWith('§ 12')&&p.includes('skyddat')),String(andra));
+ }
+});
+await check('F3: flera paragrafer kan höra till samma nya ärende',()=>{
+ const tva=()=>{
+  const u=utkast('§ 12 Påhittad lekplats\nBeslut\nEtt.\n\n§ 13 Påhittad lekplats, fortsättning\nBeslut\nTvå.\n',meta);
+  u.protokoll.justerat=true;
+  u.paragrafer.forEach((p,i)=>{Object.assign(p,{sekretess:false,arende_id:'prov-lekplats',nytt_arende:i===0});p.beslut.omskrivning='Påhittat '+(i+1)});
+  return u;
+ };
+ const db=nyDatabas();importeraLokalt(db,tva());
+ assert.equal(db.prepare('SELECT count(*) n FROM arende').get().n,1);
+ assert.deepEqual(db.prepare("SELECT paragraf FROM arendehandelse WHERE arende_id='prov-lekplats' ORDER BY paragraf").all().map(r=>r.paragraf),['§ 12','§ 13']);
+ // Fel ordning och dubbelt nytt ärende stoppas, och ingenting läggs in.
+ for(const [nytt,fel] of [[[false,true],/kunde inte kontrolleras/],[[true,true],/finns redan/]]){
+  const u=tva(),tom=nyDatabas();u.paragrafer.forEach((p,i)=>{p.nytt_arende=nytt[i]});
+  assert.throws(()=>importeraLokalt(tom,u),fel);
+  assert.equal(tom.prepare('SELECT count(*) n FROM dokument').get().n,0);assert.equal(tom.isTransaction,false);
+ }
+});
+await check('R22-1: skyddet gäller även när numret bara står i förteckningen eller överst på sidan',()=>{
+ const brod=nr=>`§ ${nr} Påhittad fråga\nDnr PN 2026/${nr}\nSammanfattning\nPåhittad text som är längre än förteckningen.\nBeslut\nPåhittat beslut.\n\n`;
+ const fall={
+  'förteckning med sekretess':'Innehåll\n§ 12 Avtal, sekretess KS 2026/236 ....... 2\n§ 13 Påhittad fråga ....... 3\n\f'+brod(12)+'\f'+brod(13),
+  'sidhuvud med sekretess':'Ärende KS 2026/236, sekretess\n'+brod(12)+'\f'+brod(13),
+  'förteckning utan sekretess':'Innehåll\n§ 12 Avtal KS 2026/236 ....... 2\n§ 13 Påhittad fråga ....... 3\n\f'+brod(12)+'\f'+brod(13),
+  'sidhuvud utan sekretess':'Ärende KS 2026/236\n'+brod(12)+'\f'+brod(13)
+ };
+ for(const [namn,t] of Object.entries(fall)){
+  const u=utkast(t,meta);const [p,annan]=u.paragrafer;
+  assert.deepEqual(u.paragrafer.map(x=>x.paragraf),['§ 12','§ 13'],namn);
+  assert.equal(p.sekretess,namn.includes('med')?true:null,namn);
+  assert.equal(p.skyddat,true,namn);assert.equal(annan.skyddat,false,namn+': § 13 berörs inte');
+  assert.ok(p.varningar.some(v=>v.includes('skyddat ärende')),namn);
+  // En människa skriver in neutral text för hand, med tomt diarienummer.
+  u.protokoll.justerat=true;annan.hoppa_over=true;
+  Object.assign(p,{sekretess:false,hoppa_over:false,arende_id:'prov-neutral',nytt_arende:true,rubrik:'Påhittad fråga',diarienummer:null,forslag:[],
+   beslut:{ordalydelse:'Påhittat beslut.',sida:1,omskrivning:'Påhittat.'}});
+  const db=nyDatabas();
+  assert.throws(()=>importeraLokalt(db,u),/skyddat/,namn);
+  for(const tabell of ['arende','arendehandelse','dokument','beslut'])assert.equal(db.prepare('SELECT count(*) n FROM '+tabell).get().n,0,namn);
+ }
+});
+await check('R22-1: ett återkommande sidhuvud med det skyddade numret rensas inte bort som brus',()=>{
+ const sida=nr=>`Ärende KS 2026/236\n§ ${nr} Påhittad fråga ${'abcdef'[nr-1]}\nBeslut\nPåhittat beslut ${'abcdef'[nr-1]}.\n`;
+ const u=utkast([1,2,3,4,5,6].map(sida).join('\f'),meta);
+ assert.equal(u.paragrafer.length,6);
+ assert.ok(u.paragrafer.every(p=>p.skyddat));
+});
+await check('R22-2: olika diarienummer kopplas inte ihop i samma ärende',()=>{
+ const tva=(ett,annat,nytt=true)=>{
+  const u=utkast('§ 12 Påhittad lekplats\nBeslut\nEtt.\n\n§ 13 Påhittad lekplats, fortsättning\nBeslut\nTvå.\n',meta);
+  u.protokoll.justerat=true;
+  u.paragrafer.forEach((p,i)=>{Object.assign(p,{sekretess:false,arende_id:'prov-lekplats',nytt_arende:nytt&&i===0,diarienummer:[ett,annat][i]});p.beslut.omskrivning='Påhittat '+(i+1)});
+  return u;
+ };
+ for(const [a,b] of [['PN 2026/41','PN 2026/42'],['PN 2026/41','KN 2026/41'],['PN 2026/41','PN 2025/41'],['PN 2026/41','2026/41']]){
+  const db=nyDatabas(),u=tva(a,b);
+  assert.ok(kontrollera(u).some(p=>p.includes('olika diarienummer')&&p.includes('§ 12')&&p.includes('§ 13')),a+' och '+b);
+  assert.throws(()=>importeraLokalt(db,u),/olika diarienummer/);
+  assert.throws(()=>sql(u),/olika diarienummer/);
+  for(const tabell of ['arende','arendehandelse','dokument','mote'])assert.equal(db.prepare('SELECT count(*) n FROM '+tabell).get().n,0);
+ }
+ // Samma nummer med annat skrivsätt, och okänt nummer, går att importera.
+ for(const [a,b] of [['PN 2026/41','PN 2026/41'],['PN 2026/41','2026 PN0041'],['PN-2026-00041','pn 2026/41'],['PN 2026/41',null],[null,null]]){
+  const db=nyDatabas();importeraLokalt(db,tva(a,b));
+  assert.equal(db.prepare('SELECT diarienummer d FROM arende').get().d,a,'värdet sparas som det står');
+  assert.equal(db.prepare('SELECT count(*) n FROM arendehandelse').get().n,2);
+ }
+ // Två olika kända nummer stoppas även om det nya ärendets första paragraf saknar nummer.
+ const tre=tva(null,'PN 2026/41');
+ tre.paragrafer.push({...structuredClone(tre.paragrafer[1]),paragraf:'§ 14',diarienummer:'PN 2026/42'});
+ assert.ok(kontrollera(tre).some(p=>p.includes('olika diarienummer')));
+ // Olika ärenden får ha olika nummer.
+ const skilda=tva('PN 2026/41','PN 2026/42');Object.assign(skilda.paragrafer[1],{arende_id:'prov-annat',nytt_arende:true});
+ assert.deepEqual(kontrollera(skilda),[]);
+});
 done();

@@ -11,10 +11,10 @@ const kommun=db.prepare("SELECT scb_kod FROM omrade WHERE niva='KOMMUN' AND slug
 run("INSERT INTO organ VALUES ('prov-kf',?,'KOMMUN','Provnämnden','NAMND')",kommun);
 run("INSERT INTO kalla(id,omrade_kod,niva,namn,url,ursprung) VALUES ('prov-k',?,'KOMMUN','Provkälla','https://prov.invalid/k','syntetiskt')",kommun);
 run("INSERT INTO dokument(id,kalla_id,organ_id,titel,doktyp,url_original,datum) VALUES ('prov-d','prov-k','prov-kf','Provprotokoll','PROTOKOLL','https://prov.invalid/d.pdf','2026-01-10')");
-// Tre ärenden: justerat och verifierat, ojusterat, och utan beslut.
+// Tre ärenden: justerat och verifierat, ojusterat, och under beredning (ingen beslutshändelse).
 for(const [id,justerat,status] of [['prov-just',1,'VERIFIERAD'],['prov-prel',0,'OGRANSKAD'],['prov-bered',null,'OGRANSKAD']]){
  run("INSERT INTO arende(id,organ_id,diarienummer,rubrik) VALUES (?,'prov-kf',?,'Syntetiskt provärende')",id,'PROV '+id);
- run("INSERT INTO arendehandelse(id,arende_id,dokument_id,datum,paragraf,sida,handelsetyp,granskningsstatus) VALUES (?,?,'prov-d','2026-01-10','§ 1',1,'BESLUT',?)",'h-'+id,id,status);
+ run("INSERT INTO arendehandelse(id,arende_id,dokument_id,datum,paragraf,sida,handelsetyp,granskningsstatus) VALUES (?,?,'prov-d','2026-01-10','§ 1',1,?,?)",'h-'+id,id,justerat===null?'BEREDNING':'BESLUT',status);
  if(justerat!==null)run("INSERT INTO beslut(id,handelse_id,text,justerat) VALUES (?,?,'Syntetisk omskrivning',?)",'b-'+id,'h-'+id,justerat);
 }
 const note=body=>(body.match(/<p class="meta status-note">(.*?)<\/p>/s)||[])[1]||'';
@@ -34,10 +34,10 @@ await check('Ärendesidan förklarar just de statusar som ärendet har',async()=
  assert.doesNotMatch(bered,/Justerat beslut/);
  assert.match(bered,/href="\/metod#status"/);
 });
-await check('Metodsidan listar alla sex statusar, och etiketterna har förklaring',async()=>{
+await check('Metodsidan listar alla sju statusar, och etiketterna har förklaring',async()=>{
  const metod=(await view('/metod')).body;
  assert.match(metod,/<h2 id="status">Statusar<\/h2>/);
- for(const term of ['Justerat beslut','Preliminärt beslut','Under beredning','Förslag till beslut','Ogranskad','Verifierad'])assert.ok(metod.includes('<dt>'+term+'</dt>'),term);
+ for(const term of ['Justerat beslut','Preliminärt beslut','Under beredning','Beslutstext saknas','Förslag till beslut','Ogranskad','Verifierad'])assert.ok(metod.includes('<dt>'+term+'</dt>'),term);
  const list=(await view('/kommun/laholm/arenden')).body;
  assert.match(list,/title="Processtatus: Beslutet står i ett protokoll som inte är justerat\."/);
  assert.match(list,/title="Granskningsstatus: Mänsklig granskning av uppgifterna återstår\."/);
