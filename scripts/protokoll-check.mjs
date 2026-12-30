@@ -344,7 +344,7 @@ await check('Samma dag: styrelsens förslag räknas som äldre än fullmäktiges
  assert.doesNotMatch(avsnitt(sida,'forslag'),/återges/i);
  assert.match((await view('/sok?q=föreslås')).body,/Kommunstyrelsen · 15 juni 2026 · § 80/);
  // Mötessidorna visar bara det egna protokollets innehåll, en gång.
- for(const [kalla,forslag,beslut] of [['prov-s',1,0],['prov-k',0,1]]){
+ for(const [kalla,forslag,beslut] of [['prov-s-prov-ks',1,0],['prov-k-prov-kf',0,1]]){
   const mote=(await view('/mote/'+kalla+'-2026-06-15')).body;
   assert.equal(count(mote,'href="/arende/prov-simhall#forslag"'),forslag,kalla);
   assert.equal(count(mote,'href="/arende/prov-simhall"'),beslut,kalla);
@@ -376,7 +376,7 @@ await check('Ett förslag som återges i beslutets protokoll får rätt källa o
  assert.match(avsnitt(sida,'forslag'),/Förslaget återges i protokollet 12 mars 2026, § 12\./);
  assert.doesNotMatch(sida,/kommunstyrelsens/i,'protokollet är inte kommunstyrelsens');
  assert.doesNotMatch(avsnitt(sida,'tidslinje'),/Arbetsutskottet/,'utskottets eget datum är okänt');
- const mote=(await view('/mote/prov-k-2026-03-12')).body;
+ const mote=(await view('/mote/prov-k-prov-kf-2026-03-12')).body;
  assert.match(mote,/Arbetsutskottet · Återges i protokoll 12 mars 2026 · § 12/);
  // Ett ord som bara står i förslaget ger förslaget som träff, inte beslutet.
  const hits=(await view('/sok?q=avstå')).body;
@@ -418,7 +418,7 @@ await check('Atomär lokal import rullar tillbaka sena UNIQUE- och FK-fel',()=>{
   const db=nyDatabas();
   // En kollision i en sent skapad beläggsrad är senare än möte,dokument,händelse och beslut.
   if(typ==='UNIQUE'){
-   db.exec("INSERT INTO mote(id,organ_id,datum) VALUES ('prov-mote','prov-kf','2025-01-01'); INSERT INTO dokument(id,kalla_id,mote_id,titel,doktyp,url_original,datum) VALUES ('prov-dok','prov-k','prov-mote','Test','PROTOKOLL','https://prov.invalid/old.pdf','2025-01-01'); INSERT INTO belagg(id,dokument_id,sida,objekt_typ,objekt_id) VALUES ('e-b-prov-k-2026-03-12-protokoll-p14','prov-dok',1,'BESLUT','neutral')");
+   db.exec("INSERT INTO mote(id,organ_id,datum) VALUES ('prov-mote','prov-kf','2025-01-01'); INSERT INTO dokument(id,kalla_id,mote_id,titel,doktyp,url_original,datum) VALUES ('prov-dok','prov-k','prov-mote','Test','PROTOKOLL','https://prov.invalid/old.pdf','2025-01-01'); INSERT INTO belagg(id,dokument_id,sida,objekt_typ,objekt_id) VALUES ('e-b-prov-k-prov-kf-2026-03-12-protokoll-p14','prov-dok',1,'BESLUT','neutral')");
   }else{
    // En sen, deterministisk FK-kollision via ett syntetiskt triggerprov.
    db.exec("CREATE TABLE prov_fk(x TEXT REFERENCES arende(id)); CREATE TRIGGER prov_fk_fel AFTER INSERT ON beslut BEGIN INSERT INTO prov_fk VALUES ('okant-arende'); END");
@@ -565,5 +565,41 @@ await check('R22-2: olika diarienummer kopplas inte ihop i samma ärende',()=>{
  // Olika ärenden får ha olika nummer.
  const skilda=tva('PN 2026/41','PN 2026/42');Object.assign(skilda.paragrafer[1],{arende_id:'prov-annat',nytt_arende:true});
  assert.deepEqual(kontrollera(skilda),[]);
+});
+await check('R22-4: ett avstavat sekretessord som återkommer på många sidor rensas inte bort som brus',()=>{
+ const ord=['ett','två','tre','fyra','fem','sex'];
+ for(const delat of ['Uppgifterna omfattas av sekre-\ntess enligt lag','Uppgifterna omfattas av sek-\nre-\ntess enligt lag','Uppgifterna omfattas av O\nS L']){
+  const sida=(o,i)=>`Provnämnden 2026-03-12\n§ ${i+1} Påhittad rubrik ${o}\nDnr PN 2026/${i+10}\n${delat}\nBeslut\nPåhittat beslut ${o}.\n`;
+  const u=utkast(ord.map(sida).join('\f'),meta);
+  assert.equal(u.paragrafer.length,6,delat);
+  assert.ok(u.paragrafer.every(p=>p.sekretess===true&&p.hoppa_over&&p.beslut===null&&p.rubrik===null),delat);
+  assert.doesNotMatch(JSON.stringify(u),/Påhittat beslut|Påhittad rubrik/,delat);
+ }
+ // Vanliga återkommande rader rensas fortfarande.
+ const u=utkast(ord.map((o,i)=>`Provnämndens sammanträde\n§ ${i+1} Påhittad rubrik ${o}\nBeslut\nPåhittat beslut ${o}.\nEn återkommande rad\n`).join('\f'),meta);
+ assert.deepEqual(u.paragrafer.map(p=>p.beslut.ordalydelse),ord.map(o=>'Påhittat beslut '+o+'.'));
+});
+await check('En kort paragraf vars rubrik slutar med ett tal tas inte för en rad i förteckningen',()=>{
+ const fore='§ 12 Påhittad information\nPåhittad rad ett om sommaren.\nPåhittad rad två om sommaren.\nPåhittad rad tre om sommaren.\nPåhittad rad fyra om sommaren.\n\n';
+ const efter='\n§ 14 Påhittad fråga\nDnr PN 2026/14\nSammanfattning\nRad ett.\nRad två.\nBeslut\nProvnämnden avslår.\n';
+ const u=utkast(fore+'§ 13 Påhittat kvarter 3\nDnr PN 2026/9\nBeslut\nProvnämnden antar planen.\n'+efter,meta);
+ assert.deepEqual(u.paragrafer.map(p=>[p.paragraf,p.diarienummer,p.beslut?.ordalydelse??null]),[['§ 12',null,null],['§ 13','PN 2026/9','Provnämnden antar planen.'],['§ 14','PN 2026/14','Provnämnden avslår.']]);
+ assert.deepEqual(u.varningar,[]);
+ // Utan avsnittsrubrik går det inte att skilja från en förteckning. Då varnar verktyget.
+ const v=utkast(fore+'§ 13 Påhittat kvarter 3\nPåhittad kort text.\n'+efter,meta);
+ assert.ok(v.varningar.some(x=>x.includes('§ 13')&&x.includes('saknas')));
+ const sist=utkast(fore+'§ 13 Påhittat kvarter 3\nPåhittad kort text.\n',meta);
+ assert.ok(sist.varningar.some(x=>x.includes('§ 13')&&x.includes('saknas')),'även sist i protokollet');
+});
+await check('Två organ med samma källa och dag går att importera var för sig',()=>{
+ const db=nyDatabas();
+ const kommun=db.prepare("SELECT omrade_kod k FROM organ WHERE id='prov-kf'").get().k;
+ db.prepare("INSERT INTO organ VALUES ('prov-ks',?,'KOMMUN','Provstyrelsen','NAMND')").run(kommun);
+ const ett=genomgang(utkast(text,meta)),annat=genomgang(utkast(text,{...meta,organ_id:'prov-ks',url:'https://prov.invalid/ks.pdf'}));
+ annat.paragrafer[0].arende_id='prov-ks-a';annat.paragrafer[2].arende_id='prov-ks-b';
+ importeraLokalt(db,ett);importeraLokalt(db,annat);
+ assert.deepEqual(db.prepare('SELECT m.organ_id o,count(*) n FROM dokument d JOIN mote m ON m.id=d.mote_id AND m.organ_id=d.organ_id GROUP BY 1 ORDER BY 1').all().map(r=>[r.o,r.n]),[['prov-kf',1],['prov-ks',1]]);
+ // Samma protokoll en gång till stoppas fortfarande.
+ assert.throws(()=>importeraLokalt(db,ett),/UNIQUE/);
 });
 done();
