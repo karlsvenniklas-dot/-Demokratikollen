@@ -159,7 +159,7 @@ async function reviewSheet(db,id,origin){
   item(title+' · '+info,quote+'Omskrivning\n'+rewriting(row),source);
  }
  for(const x of textless)record(x,false,textlessTitle(x,r).toUpperCase());
- if(r.handelsetyp!=='FORSLAG')record(r,false,olderNote(textless,r)?'ÄLDRE BESLUT':'BESLUT');
+ if(r.process!=='Förslag till beslut')record(r,false,olderNote(textless,r)?'ÄLDRE BESLUT':'BESLUT');
  if(r.ur_arendebeskrivningen)item('UR ÄRENDEBESKRIVNINGEN · OMSKRIVNING',r.ur_arendebeskrivningen,pageLink(r));
  if(r.villkor_ordagrant)item('VILLKOR ENLIGT PROTOKOLLET',r.villkor_ordagrant,pageLink(r));
  for(const p of proposals)record(p,true);
@@ -205,7 +205,7 @@ async function auditPage(db,id){
   const props=await query(db,proposalSelect+' WHERE a.id=? ORDER BY d.datum,f.id',id);
   const notes=await query(db,'SELECT j.*,d.url_original FROM protokolljustering j JOIN dokument d ON d.id=j.dokument_id WHERE d.mote_id=? ORDER BY pdf_sida',r.mote_id);
   const textless=textlessFor(r);
-  content=textless.map(x=>record(x,false,textlessTitle(x,r))).join('')+(r.handelsetyp==='FORSLAG'?'':record(r,false,olderNote(textless,r)?'Äldre beslut':'Beslut'));
+  content=textless.map(x=>record(x,false,textlessTitle(x,r))).join('')+(r.process==='Förslag till beslut'?'':record(r,false,olderNote(textless,r)?'Äldre beslut':'Beslut'));
   if(r.ur_arendebeskrivningen)content+=block('Ur ärendebeskrivningen · omskrivning','<p>'+esc(r.ur_arendebeskrivningen)+'</p>',pageLink(r),pageLabel(r));
   if(r.villkor_ordagrant)content+=block('Villkor enligt protokollet','<blockquote>'+esc(r.villkor_ordagrant)+'</blockquote>',pageLink(r),pageLabel(r));
   content+=props.map(p=>record(p,true)).join('')||box('Förslag saknas i underlaget');

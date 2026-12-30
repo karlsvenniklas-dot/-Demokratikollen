@@ -40,17 +40,18 @@ const query = async (db, sql, ...values) => (await db.prepare(sql).bind(...value
 // höra till samma ärende. Ärendets eget organ används bara när protokollets är okänt.
 const caseSelect = `SELECT a.id,a.rubrik,a.protokollrubrik,a.diarienummer,COALESCE(p.namn,o.namn) AS organ,o.niva,o.omrade_kod,
   h.id AS handelse_id,h.handelsetyp,h.datum,h.paragraf,h.sida,h.granskningsstatus,d.url_original,d.titel AS dokument,d.doktyp,d.mote_id,d.hamtad_tid,g.namn,g.slug,
-  CASE WHEN h.handelsetyp='FORSLAG' THEN 'Förslag till beslut' WHEN b.justerat=1 THEN 'Justerat beslut' WHEN b.justerat=0 THEN 'Preliminärt beslut' WHEN h.handelsetyp='BESLUT' THEN 'Beslutstext saknas' ELSE 'Under beredning' END AS process,
+  CASE WHEN b.justerat=1 THEN 'Justerat beslut' WHEN b.justerat=0 THEN 'Preliminärt beslut' WHEN h.handelsetyp='FORSLAG' THEN 'Förslag till beslut' WHEN h.handelsetyp='BESLUT' THEN 'Beslutstext saknas' ELSE 'Under beredning' END AS process,
   a.ur_arendebeskrivningen,b.villkor_ordagrant,b.text AS beslutstext,e.ordalydelse,e.textmetod,e.tryckt_sida,e.tryckt_slutsida,
   (SELECT group_concat(x.ordalydelse,' … ') FROM belagg x WHERE x.objekt_typ='BESLUT' AND x.objekt_id=b.id AND x.dokument_id=d.id AND x.sida=h.sida AND x.id<>e.id) AS ovrig_ordalydelse,
-  (SELECT max(x.datum) FROM arendehandelse x WHERE x.arende_id=a.id AND x.handelsetyp='BESLUT' AND x.datum<h.datum) AS tidigare_beslut
+  (SELECT max(x.datum) FROM arendehandelse x WHERE x.arende_id=a.id AND (x.handelsetyp='BESLUT' OR EXISTS (SELECT 1 FROM beslut y WHERE y.handelse_id=x.id)) AND x.datum<h.datum) AS tidigare_beslut
   FROM arende a JOIN organ o ON o.id=a.organ_id JOIN omrade g ON o.omrade_kod=g.scb_kod
   JOIN arendehandelse h ON h.arende_id=a.id JOIN dokument d ON d.id=h.dokument_id
   ${protocolOrgan}
   LEFT JOIN beslut b ON b.handelse_id=h.id
   LEFT JOIN belagg e ON e.id=(SELECT min(x.id) FROM belagg x WHERE x.objekt_typ='BESLUT' AND x.objekt_id=b.id AND x.dokument_id=d.id AND x.sida=h.sida)`;
 // I vyer som hämtar förslagen separat ska deras händelser inte räknas igen.
-const nonProposalSelect=caseSelect+` WHERE h.handelsetyp IS NOT 'FORSLAG'`;
+// En faktisk beslutspost räknas som beslut även om händelsens typ avviker.
+const nonProposalSelect=caseSelect+` WHERE (h.handelsetyp IS NOT 'FORSLAG' OR b.id IS NOT NULL)`;
 // Samma dag räknas förslaget som äldre än beslutet: styrelsen föreslår och fullmäktige beslutar.
 const newestFirst = t => `${t}.datum DESC,${t}.handelsetyp IS 'FORSLAG',${t}.id DESC`;
 // Listor över ärenden visar varje ärende en gång, med den senaste händelsen.
@@ -129,7 +130,7 @@ async function areaPage(db, level, slug, tab) {
   const overview=!tab;
   const [sources, cases, latestCases, meetings, related, searches, originals] = await Promise.all([
     overview||tab==='kallor' ? query(db,sourceCounts+' WHERE k.omrade_kod=? ORDER BY k.namn',area.scb_kod) : [],
-    tab==='beslutstidslinje' ? query(db,nonProposalSelect+" AND h.handelsetyp='BESLUT' AND b.id IS NOT NULL AND o.omrade_kod=? ORDER BY h.datum DESC,h.id LIMIT 50",area.scb_kod) : [],
+    tab==='beslutstidslinje' ? query(db,nonProposalSelect+" AND b.id IS NOT NULL AND o.omrade_kod=? ORDER BY h.datum DESC,h.id LIMIT 50",area.scb_kod) : [],
     overview||tab==='arenden' ? query(db,caseSelect+' WHERE o.omrade_kod=? AND '+latestEvent+' ORDER BY h.datum DESC,h.id LIMIT 50',area.scb_kod) : [],
     tab==='moten' ? query(db,'SELECT m.id,m.datum,o.namn FROM mote m JOIN organ o ON o.id=m.organ_id WHERE o.omrade_kod=? ORDER BY m.datum DESC LIMIT 50',area.scb_kod) : [],
     overview ? query(db,`SELECT a.id,a.diarienummer,a.rubrik,t.id AS target,t.diarienummer AS kommun_dnr,g.namn
@@ -176,7 +177,7 @@ async function casePage(db,id) {
  if (!row) return null;
  const [proposals,connections,backlinks,municipalities,adjustments] = await Promise.all([
    query(db,`SELECT f.*,e.ordalydelse,e.textmetod,e.tryckt_sida,e.tryckt_slutsida,d.url_original,d.datum AS källdatum,d.titel,d.doktyp,d.mote_id,m.datum AS motesdatum,d.hamtad_tid,
-     f.dokument_id<>h.dokument_id AS eget_dokument,${ownDate} AS eget_datum,h.handelsetyp,h.datum AS citedDate,h.paragraf AS citedSection,p.namn AS protokollorgan
+     f.dokument_id<>h.dokument_id AS eget_dokument,${ownDate} AS eget_datum,h.handelsetyp,EXISTS (SELECT 1 FROM beslut b WHERE b.handelse_id=h.id) AS har_beslut,h.datum AS citedDate,h.paragraf AS citedSection,p.namn AS protokollorgan
      FROM forslag f JOIN arendehandelse h ON h.id=f.handelse_id
      JOIN dokument d ON d.id=COALESCE(f.dokument_id,h.dokument_id) ${protocolOrgan}
      LEFT JOIN belagg e ON e.id=(SELECT min(x.id) FROM belagg x WHERE x.objekt_typ='FORSLAG' AND x.objekt_id=f.id AND x.dokument_id=d.id AND x.sida=f.sida)
@@ -194,7 +195,7 @@ async function casePage(db,id) {
    process:'Förslag till beslut',granskningsstatus:'OGRANSKAD'
  }));
  // Förslag som återges i ett besluts eget protokoll, eller som saknar möte, är inga händelser där.
- const utanforTidslinjen=proposals.filter(p=>p.eget_dokument?!p.motesdatum:p.handelsetyp!=='FORSLAG').length;
+ const utanforTidslinjen=proposals.filter(p=>p.eget_dokument?!p.motesdatum:(p.handelsetyp!=='FORSLAG'||p.har_beslut)).length;
  const timeline=[...proposalEvents,...[...rows].reverse()].sort((a,b)=>a.datum.localeCompare(b.datum));
  const latest=rows[0], textless=textlessDecisions(rows,row);
  // Den senaste händelsen, och beslut utan text som annars skulle döljas av ett nyare förslag.
@@ -223,11 +224,11 @@ async function casePage(db,id) {
    crumbs([[parent,regional?'Landstingskollen':'Kommunkollen'],[areaPath(row),areaName(row)],[areaPath(row)+'/arenden','Ärenden']])+
    `<div class="case-layout"><div class="case-heading"><p class="eyebrow">${esc(areaName(row))} · ${esc(row.diarienummer||missing)}</p>
    <h1>${esc(row.rubrik)}</h1>${statusLabel(row)}${statusNote(row)}
-   ${later.map(r=>`<p>${r.datum>row.datum?'Nyare händelse i ärendet':'Annan händelse samma dag'}: ${link(textless.includes(r)?'#beslut':r.handelsetyp==='FORSLAG'?'#forslag':'#tidslinje',r.process+' · '+date(r.datum))}</p>`).join('')}
+   ${later.map(r=>`<p>${r.datum>row.datum?'Nyare händelse i ärendet':'Annan händelse samma dag'}: ${link(textless.includes(r)?'#beslut':r.process==='Förslag till beslut'?'#forslag':'#tidslinje',r.process+' · '+date(r.datum))}</p>`).join('')}
    ${row.protokollrubrik?`<p><strong>Protokollets rubrik:</strong> ${esc(row.protokollrubrik)}</p>`:''}
    <div class="tools">${auditLink(id)}${watch(id,row.rubrik)}<button class="secondary" type="button" hidden data-js data-copy>${icon('link')}Kopiera länk</button><button type="button" class="secondary" hidden data-js data-print>${icon('print')}Skriv ut</button><form action="${esc(casePath(id))}" method="get"><button class="secondary" name="blad" value="1">${icon('document')}Hämta granskningsblad</button></form>${link('/rattelser?arende='+encodeURIComponent(id),'Notera fel')}</div><label data-address hidden>Markera och kopiera ärendelänken<input readonly></label></div>
    <aside class="guide"><div class="side">
-   <h2>${row.handelsetyp==='FORSLAG'?'Förslagsuppgifter':'Beslutsuppgifter'}</h2><dl>${[['Organ',row.organ],['Datum',date(row.datum)],['Paragraf',row.paragraf],['Diarienummer',row.diarienummer]].map(([label,val])=>`<div><dt>${label}</dt><dd>${esc(val||missing)}</dd></div>`).join('')}</dl>
+   <h2>${row.process==='Förslag till beslut'?'Förslagsuppgifter':'Beslutsuppgifter'}</h2><dl>${[['Organ',row.organ],['Datum',date(row.datum)],['Paragraf',row.paragraf],['Diarienummer',row.diarienummer]].map(([label,val])=>`<div><dt>${label}</dt><dd>${esc(val||missing)}</dd></div>`).join('')}</dl>
    ${evidenceLink(row)}
    <nav aria-label="I ärendet">${anchors.filter(([,label,show=true])=>show).map(([id,label])=>link('#'+id,label)).join('')}</nav>
    </div></aside>
@@ -236,7 +237,7 @@ async function casePage(db,id) {
    ${row.ur_arendebeskrivningen?`<section id="beskrivning"><h2>Ur ärendebeskrivningen</h2><strong>Omskrivning</strong><p>${esc(row.ur_arendebeskrivningen)}</p>${evidenceLink(row)}</section>`:''}
    ${adjustments.length?`<section id="justering"><h2>Justering</h2><p>Protokollet anger att det har justerats med digital signering.</p>${adjustments.map(j=>`<p><strong>${esc(j.etikett)} (${link(pageLink(j,j.pdf_sida),'PDF-sida '+j.pdf_sida)}):</strong> ${esc(j.uppgift)}<br><small>${j.tryckt_sida?'Protokollets sida '+j.tryckt_sida:'Protokollets sidnummer: uppgift saknas'}</small></p>`).join('')}</section>`:''}
    <section id="forslag"><h2>Förslag</h2>${proposals.length?proposals.map(p=>`<article class="row">${statusLabel({process:'Förslag till beslut',granskningsstatus:'OGRANSKAD'})}<h3>${esc(p.organ_namn)}</h3>${originalText(p,proposalTitle(p))}<strong>Omskrivning av förslaget</strong><p class="meta">${proposalDate(p)}</p><p>${esc(p.text)}</p>${evidenceLink(p)}</article>`).join(''):box(missing)}</section>
-   <section id="tidslinje"><h2>Ärendets tidslinje</h2><p class="meta">Här visas dokumenterade händelser i datumordning, med förslag och beslut var för sig. Ett förslag är inte ett fattat beslut.${utanforTidslinjen?` ${utanforTidslinjen} förslag visas bara under ${link('#forslag','Förslag')}, eftersom de återges i samma protokoll som en visad händelse eller saknar möte.`:''}</p>${rows.some(r=>r.handelsetyp==='BESLUT'&&r.beslutstext!=null)?'':`<p class="hint">${rows.some(r=>r.handelsetyp==='BESLUT')?statusInfo['Beslutstext saknas']:'Inget beslut finns i det insamlade underlaget. Det betyder inte att inget beslut har fattats.'}</p>`}<div class="timeline">${timeline.map(r=>`<article class="row">${statusLabel(r)}<p>${date(r.datum)} · ${esc(r.organ)} · ${esc(r.paragraf||missing)}</p>${evidenceLink(r)}</article>`).join('')}</div></section>
+   <section id="tidslinje"><h2>Ärendets tidslinje</h2><p class="meta">Här visas dokumenterade händelser i datumordning, med förslag och beslut var för sig. Ett förslag är inte ett fattat beslut.${utanforTidslinjen?` ${utanforTidslinjen} förslag visas bara under ${link('#forslag','Förslag')}, eftersom de återges i samma protokoll som en visad händelse eller saknar möte.`:''}</p>${rows.some(r=>r.beslutstext!=null)?'':`<p class="hint">${rows.some(r=>r.handelsetyp==='BESLUT')?statusInfo['Beslutstext saknas']:'Inget beslut finns i det insamlade underlaget. Det betyder inte att inget beslut har fattats.'}</p>`}<div class="timeline">${timeline.map(r=>`<article class="row">${statusLabel(r)}<p>${date(r.datum)} · ${esc(r.organ)} · ${esc(r.paragraf||missing)}</p>${evidenceLink(r)}</article>`).join('')}</div></section>
    ${condition}${reciprocal}
    ${connections.length?`<section id="kopplingar"><h2>Kopplingar mellan nivåer</h2>${connections.map(c=>`<article class="row"><strong>Belagd i dokument</strong><p>${esc(c.beskrivning)}</p>${c.till_arende_id?'Samma avtal · '+link(casePath(c.till_arende_id),areaName(c)+' · '+(c.till_diarienummer??'Ärende')):link(areaPath(c),areaName(c))} · ${evidenceLink(c)}</article>`).join('')}</section>`:''}
 
