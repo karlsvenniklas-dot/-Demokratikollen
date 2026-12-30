@@ -1,0 +1,77 @@
+# Importera ett kommunalt protokoll
+
+`scripts/protokoll.mjs` gör om texten i ett protokoll till SQL för databasen. Verktyget hämtar ingenting från nätet och skriver inte till någon databas. Ägaren kör den färdiga SQL-filen mot den privata driften.
+
+Arkivet är offentligt. Lägg aldrig riktiga protokoll, utkast eller SQL-filer här. Arbeta i en mapp utanför arkivet.
+
+## Steg
+
+1. **Text ur PDF-filen.** Använd `pdftotext -layout protokoll.pdf protokoll.txt` (Poppler). Utan `-layout` hamnar rubrikerna ofta i fel ordning, och då hittas sällan något beslut. Sidorna skiljs åt med sidbrytning. Utan Poppler går Python-paketet pypdf också: sidornas text sammanfogad med `\f`. Är PDF-filen inskannad finns ingen text, och verktyget stoppar. Text från textigenkänning måste granskas för sig.
+
+2. **Utkast.**
+
+   ```
+   node scripts/protokoll.mjs utkast protokoll.txt --kalla laholm-ks --organ <organ-id> --datum 2026-03-12 --url https://… --pdf protokoll.pdf --hamtad 2026-03-20T09:00:00Z --ut utkast.json
+   ```
+
+   `--pdf` ger PDF-filens kontrollsumma. Utkastet innehåller varje paragraf med rubrik, diarienummer, beslut och förslag ordagrant, med PDF-sidnummer. Det som inte hittas blir `null` och får en varning.
+
+3. **Genomgång av en människa.** Öppna utkastet och PDF-filen sida vid sida.
+   - `protokoll.justerat`: `true` eller `false`, enligt protokollets justering.
+   - För varje paragraf: `arende_id`, och `nytt_arende` (`true` om ärendet inte redan finns), eller `hoppa_over: true`.
+   - `omskrivning` för beslutet och varje förslag, med egna ord. Ordalydelsen ändras inte. Stämmer den inte med PDF-filen, rätta den mot PDF-filen.
+   - Ange `organ_namn` för förslag där verktyget inte kunde utläsa organet.
+
+   `node scripts/protokoll.mjs kontrollera utkast.json` visar vad som återstår.
+
+4. **SQL.** `node scripts/protokoll.mjs sql utkast.json --ut import.sql`. Läs filen. Kör den sedan mot driften, till exempel med `wrangler d1 execute`.
+
+## Vad verktyget garanterar
+
+- Allt läggs in som **OGRANSKAD**. Utkastet får inte innehålla en granskningsstatus. En import är ingen granskning, och AI får aldrig verifiera.
+- Beslut och förslag läggs in var för sig. Ordalydelsen sparas som belägg med textmetoden "Automatisk textutvinning ur PDF, inte granskad", och omskrivningen sparas separat.
+- Inget skrivs över. Finns en rad redan avbryts körningen. Ett möte som redan finns för samma organ och dag återanvänds.
+- Ärendet 2026 KS0236 kan inte ändras med verktyget.
+- Okända värden, till exempel diarienummer som inte står i texten, sparas som tomma och fylls inte i.
+- Protokollets text är data. Står det en uppmaning i texten följs den inte.
+
+## Begränsningar
+
+- Rubrikerna känns igen efter vanliga mönster: "§ 12", "Dnr", "… beslut", "Beslut – Förslag till …", "… förslag till beslut", "… förslag" och "Förslag till beslut på sammanträdet". Avvikande protokoll ger varningar och måste rättas för hand.
+- En innehållsförteckning med samma paragrafnummer hoppas över. Rader som återkommer på många sidor, som sidhuvud, datum och rader om digital signering, tas bort.
+- Förslag som lades på sammanträdet saknar organ. Den som går igenom utkastet anger vem som lade dem.
+- En paragraf med sekretess, till exempel ett ärende om en enskild, får `hoppa_over: true` och en varning. Den blir aldrig ett ärende.
+- Saknar PDF-filen teckentabell blir texten kontrolltecken. Då stoppar verktyget, precis som för en inskannad fil.
+- I ett kommunstyrelseprotokoll står ärenden till fullmäktige ofta som "Kommunstyrelsens förslag till beslut". De blir förslag och får varningen att inget beslut hittades. Den som går igenom utkastet avgör hur de ska föras in.
+- En paragraf som är "omedelbart justerad, se separat protokoll" har inget beslut i det här protokollet. Den får en varning om att beslutet står i det andra protokollet.
+- Tryckta sidnummer läses inte ut. PDF-sidnumret används.
+- Bilagor, närvaro, omröstningar och reservationer läses inte in.
+- D1 kör inte filen som en transaktion. Avbryts körningen halvvägs finns de första raderna kvar. Kontrollera och ta bort dem, eller kör om efter rättning.
+
+## Provat på riktiga protokoll
+
+Verktyget provades 2026-12-18 på tio offentliga protokoll från kommunstyrelse och kommunfullmäktige i Kungsbacka och Falkenberg. Protokollen sparades bara tillfälligt utanför arkivet och raderades efteråt.
+
+- Före rättningarna togs innehållsförteckningen för paragraferna, och inget beslut och inget diarienummer hittades.
+- Efter rättningarna hittades alla 234 paragrafer, alla diarienummer och beslutet i alla paragrafer utom informationspunkter, som får en varning.
+- Ingen beslutstext innehöll sidhuvud, sidfot eller ett annat avsnitt.
+
+Ett andra prov gjordes samma dag på elva protokoll från Laholm, Hylte och Halmstad: fullmäktige, kommunstyrelse och fyra nämnder. Före rättningarna hittades till exempel inga diarienummer i Hylte och bara en paragraf i två av Laholms protokoll. Efter rättningarna hittades alla paragrafer och alla diarienummer utom i ärenden med sekretess. Ett protokoll var inskannat och ett saknade teckentabell. Båda stoppades.
+
+Region Hallands mötessida avvisar automatiska förfrågningar och provades inte. Spärren ska respekteras.
+
+Ett tredje prov gjordes samma dag på 18 protokoll från Varberg, Kungsbacka och Falkenberg: fullmäktige, kommunstyrelse och nio nämnder. Varbergs protokoll lästes ut via en vanlig webbläsare, eftersom sidan kräver JavaScript. Före rättningarna fanns fyra fel:
+- rubriken "Beslut – för fastställande i kommunfullmäktige" kändes inte igen;
+- sekretess som anges med "de begränsningar som följer av offentlighets- och sekretesslagen" upptäcktes inte;
+- en rubrik som slutar med ett lagrum, som "§ punkt 2", togs för en rad i innehållsförteckningen, så paragrafen försvann;
+- ett diarienummer utan "Dnr" på paragrafraden blev rubrik.
+
+Efter rättningarna hittades alla paragrafer som finns i de publicerade filerna, och alla diarienummer utom i ärenden med sekretess. Ingen av 345 texter innehöll sidhuvud eller ett annat avsnitt.
+
+Ett kontrollprov 2026-12-19 körde 14 protokoll med uppställningarna från de två första proven, från alla sex kommuner, med både den gamla och den nya koden. Texten togs ut med `pdftotext`, både med och utan `-layout`. Ingen rättning gjorde resultatet sämre. Två nya fel rättades:
+- med `-layout` står diarienumret i Hyltes protokoll ensamt efter en tom rad, och inget av dem hittades;
+- en sidfot med bilagans egna sidnummer på samma rad, som "Sida 39 av 57   1 (16)", följde med i texten.
+
+Utan `-layout` hittades beslut bara i 5 av 14 protokoll, och oftast bara i enstaka paragrafer. Med `-layout` hittades alla paragrafer, och alla diarienummer utom i ärenden med sekretess.
+
+Provet `scripts/protokoll-check.mjs` kör hela kedjan med det påhittade protokollet i `tests/protokoll/`.
