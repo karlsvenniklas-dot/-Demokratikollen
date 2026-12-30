@@ -51,10 +51,10 @@ async function homePage(db,params) {
  const selected=Object.hasOwn(levels,params.get('niva'))?params.get('niva'):'';
  const [areas,cases,docs,last,localCases]=await Promise.all([
    query(db,"SELECT * FROM omrade WHERE aktiv=1 AND niva='KOMMUN' ORDER BY namn"),
-   selected==='STAT'?[]:query(db,caseSelect+(selected?' WHERE o.niva=?':'')+' ORDER BY h.datum DESC,a.id LIMIT 5',...(selected?[selected]:[])),
+   selected==='STAT'?[]:query(db,caseSelect+' WHERE '+latestEvent+(selected?' AND o.niva=?':'')+' ORDER BY h.datum DESC,a.id LIMIT 5',...(selected?[selected]:[])),
    selected&&selected!=='STAT'?[]:query(db,nationalSelect+' ORDER BY d.datum DESC,d.id LIMIT 5'),
    query(db,`SELECT k.niva,max(d.hamtad_tid) AS stamp FROM dokument d JOIN kalla k ON k.id=d.kalla_id GROUP BY k.niva`),
-   query(db,caseSelect+" WHERE o.niva='KOMMUN' ORDER BY h.datum DESC,a.id")
+   query(db,caseSelect+" WHERE o.niva='KOMMUN' AND "+latestEvent+" ORDER BY h.datum DESC,a.id")
  ]);
  const rows=[...cases,...docs].sort(newest).slice(0,5);
  const tabs=[['','Alla'],...Object.entries(levels)];

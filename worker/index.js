@@ -32,6 +32,8 @@ const caseSelect = `SELECT a.id,a.rubrik,a.protokollrubrik,a.diarienummer,o.namn
   JOIN arendehandelse h ON h.arende_id=a.id JOIN dokument d ON d.id=h.dokument_id
   LEFT JOIN beslut b ON b.handelse_id=h.id
   LEFT JOIN belagg e ON e.objekt_typ='BESLUT' AND e.objekt_id=b.id AND e.dokument_id=d.id AND e.sida=h.sida`;
+// Listor över ärenden visar varje ärende en gång, med samma händelse som ärendesidan: den senaste.
+const latestEvent = `h.id=(SELECT x.id FROM arendehandelse x WHERE x.arende_id=a.id ORDER BY x.datum DESC,x.id DESC LIMIT 1)`;
 
 const updateText = 'Pilotmaterial läggs in manuellt från offentliga källor. Schemalagd insamling är inte aktiverad.';
 const sourceEvidence = Object.create(null);
@@ -69,8 +71,9 @@ async function areaPage(db, level, slug, tab) {
   const title = areaName(area);
   if(!area.aktiv)return {title,body:crumbs([[level==='REGION'?'/region':'/kommun',level==='REGION'?'Landstingskollen':'Kommunkollen']])+heading('Områdesregister',title)+box(noData,`Demokratikollen har inte samlat in uppgifter för ${title}. Det betyder inte att inget har hänt.`)};
   const sources = await query(db,sourceCounts+' WHERE k.omrade_kod=? ORDER BY k.namn',area.scb_kod);
-  const [cases, meetings, related, searches, originals] = await Promise.all([
+  const [cases, latestCases, meetings, related, searches, originals] = await Promise.all([
     query(db,caseSelect+' WHERE o.omrade_kod=? ORDER BY h.datum DESC,h.id LIMIT 50',area.scb_kod),
+    query(db,caseSelect+' WHERE o.omrade_kod=? AND '+latestEvent+' ORDER BY h.datum DESC,h.id LIMIT 50',area.scb_kod),
     query(db,'SELECT m.id,m.datum,o.namn FROM mote m JOIN organ o ON o.id=m.organ_id WHERE o.omrade_kod=? ORDER BY m.datum DESC LIMIT 50',area.scb_kod),
     query(db,`SELECT a.id,a.diarienummer,a.rubrik,t.id AS target,t.diarienummer AS kommun_dnr,g.namn
       FROM arende_koppling k JOIN arende a ON a.id=k.arende_id JOIN organ o ON o.id=a.organ_id
@@ -88,7 +91,7 @@ async function areaPage(db, level, slug, tab) {
   const sourcesPanel = '<section><h2>Offentliga källor</h2>'+sourceList(sources)+'</section>';
   const content = {
     moten: meetings.length ? meetings.map(m=>`<article class="row"><h3>${link('/mote/'+m.id,m.namn)}</h3><p>${date(m.datum)}</p></article>`).join('') : box(noData,'Möten och protokoll har ännu inte lagts in.'),
-    arenden: cases.length ? cases.map(r=>caseCard(r)).join('') : box(noData,'Ärenden har ännu inte lagts in.'),
+    arenden: latestCases.length ? latestCases.map(r=>caseCard(r)).join('') : box(noData,'Ärenden har ännu inte lagts in.'),
     beslutstidslinje: cases.length ? `<div class="timeline">${[...cases].reverse().map(r=>caseCard(r)).join('')}</div>` : box(noData,'Beslut har ännu inte lagts in.'),
     politiker: box(missing,'Inga politikerprofiler har lagts in.'),
     statistik: box(missing,'Det finns ännu inget tillräckligt granskat underlag för statistik.'),
@@ -121,7 +124,7 @@ async function casePage(db,id) {
      JOIN dokument d ON d.id=COALESCE(f.dokument_id,h.dokument_id) LEFT JOIN mote m ON m.id=d.mote_id
      LEFT JOIN belagg e ON e.objekt_id=f.id AND e.objekt_typ='FORSLAG' AND e.dokument_id=d.id AND e.sida=f.sida
      WHERE h.arende_id=? ORDER BY h.datum,f.id`,id),
-   query(db,'SELECT k.kommunens_beslut, th.datum AS kommun_datum, th.paragraf AS kommun_paragraf, k.beskrivning, k.till_arende_id, target.diarienummer AS till_diarienummer, g.*, d.url_original, b.sida,b.tryckt_sida,b.tryckt_slutsida FROM arende_koppling k JOIN omrade g ON g.scb_kod=k.till_omrade_kod LEFT JOIN arende target ON target.id=k.till_arende_id LEFT JOIN arendehandelse th ON th.arende_id=target.id AND th.handelsetyp=\'BESLUT\' JOIN belagg b ON b.id=k.belagg_id JOIN dokument d ON d.id=b.dokument_id WHERE k.arende_id=?',id),
+   query(db,'SELECT k.kommunens_beslut, th.datum AS kommun_datum, th.paragraf AS kommun_paragraf, k.beskrivning, k.till_arende_id, target.diarienummer AS till_diarienummer, g.*, d.url_original, b.sida,b.tryckt_sida,b.tryckt_slutsida FROM arende_koppling k JOIN omrade g ON g.scb_kod=k.till_omrade_kod LEFT JOIN arende target ON target.id=k.till_arende_id LEFT JOIN arendehandelse th ON th.id=(SELECT x.id FROM arendehandelse x WHERE x.arende_id=target.id AND x.handelsetyp=\'BESLUT\' ORDER BY x.datum DESC,x.id DESC LIMIT 1) JOIN belagg b ON b.id=k.belagg_id JOIN dokument d ON d.id=b.dokument_id WHERE k.arende_id=?',id),
    query(db,'SELECT a.id,a.diarienummer,a.rubrik,k.beskrivning,d.url_original,b.sida,b.tryckt_sida,b.tryckt_slutsida FROM arende_koppling k JOIN arende a ON a.id=k.arende_id JOIN belagg b ON b.id=k.belagg_id JOIN dokument d ON d.id=b.dokument_id WHERE k.till_arende_id=?',id),
    row.villkor_ordagrant ? query(db,"SELECT namn,scb_kod FROM omrade WHERE niva='KOMMUN' AND foralder_kod=? ORDER BY namn",row.omrade_kod) : [],
    query(db,`SELECT j.*,d.url_original FROM protokolljustering j JOIN dokument d ON d.id=j.dokument_id WHERE d.mote_id=? ORDER BY pdf_sida`,row.mote_id)
@@ -268,12 +271,17 @@ async function route(request,env) {
      query(db,"SELECT * FROM hamtning WHERE kalla_id='riksdagen' AND id LIKE 'rd-import-%' ORDER BY tid DESC LIMIT 1")
    ]);
    const last=runs[0];
-   const omitted=last ? JSON.parse(last.detalj).missing : [];
+   // Importloggen ska vara JSON med listan missing. Annat visas som det står i stället för att ge serverfel.
+   let omitted=[],rawDetail='';
+   if(last){
+     try { const parsed=JSON.parse(last.detalj); if(Array.isArray(parsed?.missing)) omitted=parsed.missing; }
+     catch { rawDetail=last.detalj??''; }
+   }
    const cards=documents.map(d=>documentCard(d)).join('');
    return shell('Regeringskollen',heading('Stat','Regeringskollen','Nationella dokument från Riksdagens öppna data.')+
      `<section id="dokument"><h2>Nationella dokument</h2><p>De första sex dokumenten är ett tekniskt piloturval. Urvalet ger ingen representativ bild av riksdagens eller regeringens arbete.</p><p>Manuell import av högst två propositioner eller skrivelser, två betänkanden och två motioner per körning.</p>
      <div class="tools">${startLink('/sok?niva=STAT','Sök bland dokumenten','search')}</div><details class="manual"><summary>Manuell import</summary><form action="/api/riksdagsimport" method="post"><button>Hämta dokument från Riksdagen</button></form></details>
-     ${last?`<p class="meta">Senaste import: ${date(last.tid)} · ${last.resultat==='OK'?'Genomförd':last.resultat==='DELVIS'?'Delvis genomförd':'Misslyckad'}</p>`:''}
+     ${last?`<p class="meta">Senaste import: ${date(last.tid)} · ${last.resultat==='OK'?'Genomförd':last.resultat==='DELVIS'?'Delvis genomförd':'Misslyckad'}${rawDetail?' · '+esc(rawDetail):''}</p>`:''}
      ${omitted.length?`<div class="empty"><strong>${missing}</strong><ul>${omitted.map(item=>`<li>${esc([item.label,item.designation||item.id,item.reason].filter(Boolean).join(' · '))}</li>`).join('')}</ul></div>`:''}
      ${cards||box(noData,'Nationella dokument har ännu inte lagts in.')}</section>`+
      '<section><h2>Offentliga källor</h2>'+sourceList(sources)+'</section>',path);
