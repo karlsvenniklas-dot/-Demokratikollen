@@ -91,4 +91,43 @@ await check('F6: ett beslut utan beslutstext beskrivs inte som att beslut saknas
  INSERT INTO arendehandelse(id,arende_id,dokument_id,datum,paragraf,sida,handelsetyp) VALUES ('ui-t3','ui-bered','ui-beslut','2026-04-15','§ 9',9,'BEREDNING');`);
  assert.match((await view('/arende/ui-bered')).body,/Under beredning:<\/strong> Inget beslut är inlagt/);
 });
+await check('R22-3: ett nyare beslut utan text syns med sin källa i alla vyer',async()=>{
+ db.exec(`INSERT INTO mote(id,organ_id,datum) VALUES ('ui-m1','prov-ui-organ','2026-01-10'),('ui-m2','prov-ui-organ','2026-02-10');
+ INSERT INTO dokument(id,kalla_id,mote_id,organ_id,titel,doktyp,url_original,datum) VALUES ('ui-gammal','prov-ui-kalla','ui-m1','prov-ui-organ','Provprotokoll januari','PROTOKOLL','https://prov.invalid/gammal.pdf','2026-01-10'),('ui-ny','prov-ui-kalla','ui-m2','prov-ui-organ','Provprotokoll februari','PROTOKOLL','https://prov.invalid/ny.pdf','2026-02-10');
+ INSERT INTO arende(id,organ_id,diarienummer,rubrik) VALUES ('ui-tva','prov-ui-organ','UI-PROV-5','Syntetiskt med två beslut');
+ INSERT INTO arendehandelse(id,arende_id,dokument_id,datum,paragraf,sida,handelsetyp) VALUES ('ui-tva-1','ui-tva','ui-gammal','2026-01-10','§ 10',2,'BESLUT'),('ui-tva-2','ui-tva','ui-ny','2026-02-10','§ 20',3,'BESLUT');
+ INSERT INTO beslut(id,handelse_id,text,justerat) VALUES ('ui-tva-b','ui-tva-1','Det äldre syntetiska beslutet',1);`);
+ const kontroll=async()=>{
+  const sida=(await view('/arende/ui-tva')).body;
+  const del=section(sida,'Beslut');
+  assert.match(del,/Nyare beslut utan beslutstext/);
+  assert.match(del,/ny\.pdf#page=3/);
+  assert.match(del,/Beslutet nedan är äldre/);
+  assert.match(del,/Det äldre syntetiska beslutet/);
+  assert.match(sida,/Nyare händelse i ärendet: <a href="#beslut">Beslutstext saknas · 10 feb\. 2026/);
+  for(const vag of ['/rattelser?arende=ui-tva','/granska/ui-tva','/arende/ui-tva?blad=1']){
+   const {body,status}=await view(vag);
+   assert.equal(status,200,vag);
+   assert.match(body,/ny\.pdf#page=3/,vag+': den nyare källan');
+   assert.match(body,/gammal\.pdf#page=2/,vag+': den äldre källan');
+   assert.match(body,/§ 20/,vag);
+   assert.match(body,/Nyare beslut utan beslutstext/i,vag);
+   assert.match(body,/Äldre beslut/i,vag);
+   if(vag.startsWith('/rattelser'))continue;
+   assert.match(body,/§ 20[\s\S]*?Beslutstexten är inte inlagd\. Läs beslutet i källan\.[\s\S]*?ny\.pdf/,vag);
+   assert.doesNotMatch(body.split('ny.pdf')[0],/Uppgift saknas i offentlig källa/,vag+': källan påstås inte sakna uppgiften');
+  }
+  assert.match((await view('/granska')).body,/ui-tva"[\s\S]*?Nyare beslut utan beslutstext 10 feb\. 2026[\s\S]*?<\/a>/);
+ };
+ await kontroll();
+ // Ett ännu nyare förslag får inte dölja det.
+ db.exec("INSERT INTO arendehandelse(id,arende_id,dokument_id,datum,paragraf,sida,handelsetyp) VALUES ('ui-tva-3','ui-tva','ui-ny','2026-03-10','§ 30',4,'FORSLAG')");
+ await kontroll();
+ const lista=(await view('/kommun/laholm/arenden')).body;
+ assert.match(lista,/Varje ärende visas med sin senaste händelse/);
+ // Ett äldre beslut utan text markeras inte, och inte heller ett ärende med ett enda beslut.
+ for(const vag of ['/arende/ui-mix','/rattelser?arende=ui-mix','/granska/ui-mix','/arende/ui-mix?blad=1'])assert.doesNotMatch((await view(vag)).body,/Nyare beslut|Äldre beslut/i,vag);
+ db.exec("UPDATE arendehandelse SET datum='2025-12-10' WHERE id='ui-tva-2'");
+ for(const vag of ['/arende/ui-tva','/rattelser?arende=ui-tva','/granska/ui-tva','/arende/ui-tva?blad=1'])assert.doesNotMatch((await view(vag)).body,/Nyare beslut|Äldre beslut/i,vag);
+});
 done();

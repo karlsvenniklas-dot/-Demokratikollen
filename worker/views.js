@@ -122,12 +122,15 @@ async function watchPage(db){
  <template id="catalog">${items.map(r=>`<div data-entry="${esc(r.extern_id||r.id)}">${anyCard(r)}</div>`).join('')}</template>
  <template id="events">${events.map(r=>`<div data-entry="${esc(r.id)}">${caseCard(r)}</div>`).join('')}</template>`;
 }
+const rewriting=r=>r.proposalText||r.beslutstext||(r.handelsetyp==='BESLUT'?'Beslutstexten är inte inlagd. Läs beslutet i källan.':missing);
 async function correctionPage(db,params){
- const row=mainEvent(await caseEvents(db,params.get('arende')||''));
- const reference=row?[row.rubrik,row.diarienummer,row.organ,row.datum,row.paragraf,pageLabel(row),pageLink(row)].join('\n'):'';
+ const rows=await caseEvents(db,params.get('arende')||''),row=mainEvent(rows);
+ const textless=textlessDecisions(rows,row),older=olderNote(textless,row);
+ const place=r=>[r.organ,r.datum,r.paragraf,pageLabel(r),pageLink(r)];
+ const reference=row?[row.rubrik,row.diarienummer,...textless.flatMap(r=>[textlessTitle(r,row),...place(r)]),...(older?['Äldre beslut']:[]),...place(row)].join('\n'):'';
  return heading('Källkontroll','Rättelser','Skriv en rättelsenotering och ladda ner den för egen granskning.')+
  `<section class="row"><h2>Rättelsenotering</h2>
- ${row?`<h3>${link(casePath(row.id),row.rubrik)}</h3><p>${esc(row.diarienummer)} · ${esc(row.paragraf)}</p>${evidenceLink(row)}`:''}
+ ${row?`<h3>${link(casePath(row.id),row.rubrik)}</h3>${textless.map(r=>`<p>${textlessTitle(r,row)} · ${date(r.datum)} · ${esc(r.paragraf||missing)}</p>${evidenceLink(r)}`).join('')}<p>${older?'Äldre beslut · ':''}${esc(row.diarienummer)} · ${esc(row.paragraf)}</p>${evidenceLink(row)}`:''}
  <p>Anteckningen skickas inte någonstans. Den ändrar inga uppgifter eller statusar i Demokratikollen.</p>
  <div class="notes"><label>Ärende och källhänvisning<textarea id="reference" rows="6" maxlength="3000">${esc(reference)}</textarea></label>
  <label>Vad behöver kontrolleras?<textarea id="correction" rows="5" maxlength="4000"></textarea></label>
@@ -136,7 +139,7 @@ async function correctionPage(db,params){
 
 // Generate a blank review sheet on demand without recording a review.
 async function reviewSheet(db,id,origin){
- const r=mainEvent(await caseEvents(db,id));
+ const rows=await caseEvents(db,id),r=mainEvent(rows),textless=textlessDecisions(rows,r);
  if(!r)return new Response('Ärendet saknas.',{status:404});
  const proposals=await query(db,proposalSelect+' WHERE a.id=? ORDER BY d.datum,f.id',id);
  const notes=await query(db,'SELECT j.*,d.url_original FROM protokolljustering j JOIN dokument d ON d.id=j.dokument_id WHERE d.mote_id=? ORDER BY j.pdf_sida',r.mote_id);
@@ -147,15 +150,16 @@ async function reviewSheet(db,id,origin){
  function item(title,text,source){
   lines.push('',title,text,source,'Mitt utfall och eventuell rättelse ____________________________________');
  }
- function record(row,proposal){
+ function record(row,proposal,label='BESLUT'){
   const source=pageLabel(row)+'\n'+pageLink(row);
-  const title=proposal?'FÖRSLAG TILL BESLUT':'BESLUT';
+  const title=proposal?'FÖRSLAG TILL BESLUT':label;
   const dateText=proposal&&!row.eget_datum?'Återges i protokoll '+date(row.citedDate):date(row.datum);
   const info=[row.organ,dateText,row.paragraf||row.citedSection||missing].join(' · ');
   const quote=row.ordalydelse?'Ordalydelse ('+(row.textmetod||'källa nedan')+')\n'+row.ordalydelse+'\n':'';
-  item(title+' · '+info,quote+'Omskrivning\n'+(row.proposalText||row.beslutstext||missing),source);
+  item(title+' · '+info,quote+'Omskrivning\n'+rewriting(row),source);
  }
- if(r.handelsetyp!=='FORSLAG')record(r,false);
+ for(const x of textless)record(x,false,textlessTitle(x,r).toUpperCase());
+ if(r.handelsetyp!=='FORSLAG')record(r,false,olderNote(textless,r)?'ÄLDRE BESLUT':'BESLUT');
  if(r.ur_arendebeskrivningen)item('UR ÄRENDEBESKRIVNINGEN · OMSKRIVNING',r.ur_arendebeskrivningen,pageLink(r));
  if(r.villkor_ordagrant)item('VILLKOR ENLIGT PROTOKOLLET',r.villkor_ordagrant,pageLink(r));
  for(const p of proposals)record(p,true);
@@ -171,6 +175,7 @@ async function auditPage(db,id){
  // En post per ärende, med samma händelse som ärendesidan utgår från.
  const byCase=new Map();
  for(const r of rows)byCase.set(r.id,[...byCase.get(r.id)??[],r]);
+ const textlessFor=r=>textlessDecisions(byCase.get(r.id)??[],r);
  const all=[...[...byCase.values()].map(mainEvent).sort(newest),...docs];
  const intro='<p class="meta">Dina bedömningar sparas bara i den här webbläsaren. De ändrar varken källtext eller granskningsstatus. Exportera journalen innan du rensar webbläsarens data.</p><noscript>JavaScript krävs för att spara lokala bedömningar.</noscript>';
  const exportBtn='<button type="button" class="secondary" hidden data-js data-journal>Exportera journal</button>';
@@ -181,17 +186,17 @@ async function auditPage(db,id){
  <label>Min bedömning<select id="ao"><option value="">Alla</option>${['Ej bedömd',...outcomes].map(s=>`<option>${s}</option>`).join('')}</select></label></div>
  <p class="meta" role="status" id="aq-count"></p>
  ${all.map(r=>`<a class="queue-item" href="${auditPath(r.id)}" data-id="${esc(r.id)}" data-level="${r.niva}"><span>${levelTag(r)} ${esc(r.diarienummer||r.beteckning)} · ${date(r.datum)}</span>
- <strong>${esc(r.rubrik||r.titel)}</strong><small>${esc(r.organ||r.doktyp)} · ${esc(r.granskningsstatus)}</small><span class="local-state">Ej bedömd</span></a>`).join('')}</section>`};
+ <strong>${esc(r.rubrik||r.titel)}</strong><small>${esc(r.organ||r.doktyp)} · ${esc(r.granskningsstatus)}${textlessFor(r).map(x=>' · '+textlessTitle(x,r)+' '+date(x.datum)).join('')}</small><span class="local-state">Ej bedömd</span></a>`).join('')}</section>`};
  const r=all.find(x=>x.id===id);
  if(!r)return null;
  const title=r.rubrik||r.titel,number=r.diarienummer||r.beteckning||'nummer saknas';
  const source=(url,text)=>`<a class="with-icon" target="_blank" rel="noopener noreferrer" href="${esc(url)}">${icon('document')}${esc(text)} · Ny flik</a>`;
  const block=(label,content,url,page)=>`<article class="row"><h3>${esc(label)}</h3>${content}${source(url,page)}</article>`;
- function record(x,proposal=false){
+ function record(x,proposal=false,label='Beslut'){
   const when=proposal&&!x.eget_datum?'Återges i protokoll '+date(x.citedDate):date(x.datum);
-  return block(proposal?'Förslag till beslut':'Beslut',`<p>${esc(x.organ)} · ${when} · ${esc(x.paragraf||x.citedSection||missing)}</p>
+  return block(proposal?'Förslag till beslut':label,`<p>${esc(x.organ)} · ${when} · ${esc(x.paragraf||x.citedSection||missing)}</p>
   ${x.ordalydelse?`<strong>Ordalydelse · ${esc(x.textmetod)}</strong><blockquote>${esc(x.ordalydelse)}</blockquote>`:'<p class="meta">Ordalydelse saknas i det inlagda materialet.</p>'}
-  <strong>Omskrivning</strong><p>${esc(x.proposalText||x.beslutstext||missing)}</p>`,pageLink(x),pageLabel(x));
+  <strong>Omskrivning</strong><p>${esc(rewriting(x))}</p>`,pageLink(x),pageLabel(x));
  }
  let content='';
  if(r.extern_id){
@@ -199,7 +204,8 @@ async function auditPage(db,id){
  }else{
   const props=await query(db,proposalSelect+' WHERE a.id=? ORDER BY d.datum,f.id',id);
   const notes=await query(db,'SELECT j.*,d.url_original FROM protokolljustering j JOIN dokument d ON d.id=j.dokument_id WHERE d.mote_id=? ORDER BY pdf_sida',r.mote_id);
-  content=r.handelsetyp==='FORSLAG'?'':record(r);
+  const textless=textlessFor(r);
+  content=textless.map(x=>record(x,false,textlessTitle(x,r))).join('')+(r.handelsetyp==='FORSLAG'?'':record(r,false,olderNote(textless,r)?'Äldre beslut':'Beslut'));
   if(r.ur_arendebeskrivningen)content+=block('Ur ärendebeskrivningen · omskrivning','<p>'+esc(r.ur_arendebeskrivningen)+'</p>',pageLink(r),pageLabel(r));
   if(r.villkor_ordagrant)content+=block('Villkor enligt protokollet','<blockquote>'+esc(r.villkor_ordagrant)+'</blockquote>',pageLink(r),pageLabel(r));
   content+=props.map(p=>record(p,true)).join('')||box('Förslag saknas i underlaget');
