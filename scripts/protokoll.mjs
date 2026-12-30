@@ -17,12 +17,15 @@ import {pathToFileURL} from 'node:url';
 export const TEXTMETOD='Automatisk textutvinning ur PDF, inte granskad';
 // Ärenden som inte får ändras av importen.
 // Överblockera hellre än att missa ett skyddat diarienummer. Acceptera år före/efter KS,
-// skiljetecken och inledande nollor, också i neutralt prefixerade interna id:n.
-const skil='[\\s./:_\\-\\u2010-\\u2015]*';
-const skyddat=v=>typeof v==='string'&&new RegExp('(?:^|[^\\p{L}\\p{N}])(?:2026'+skil+'KS'+skil+'0*236|KS'+skil+'(?:2026'+skil+')?0*236)(?![\\p{L}\\p{N}])','iu').test(v.normalize('NFKC'));
+// skiljetecken, orden nr och dnr och inledande nollor, också i neutralt prefixerade interna id:n.
+// Komma godtas bara när året står med: "KS, 236 kronor" är inget diarienummer.
+const skilMed=extra=>'(?:[\\s./:_\\-\\u2010-\\u2015'+extra+']|diarienummer|diarienr|dnr|nr)*';
+const skil=skilMed(''),skilAr=skilMed(',');
+const KS236='KS(?:'+skilAr+'2026'+skilAr+'|'+skil+')0*236';
+const skyddat=v=>typeof v==='string'&&new RegExp('(?:^|[^\\p{L}\\p{N}])(?:2026'+skilAr+'KS'+skilAr+'0*236|'+KS236+')(?![\\p{L}\\p{N}])','iu').test(v.normalize('NFKC'));
 // I id och diarienummer kan numret vara ihopskrivet med annat, till exempel "laholm2026ks0236" och
 // "ks0236b". Där räcker det att numret inte fortsätter med en siffra.
-const skyddatFalt=v=>skyddat(v)||typeof v==='string'&&new RegExp('KS'+skil+'(?:2026'+skil+')?0*236(?!\\d)','i').test(v.normalize('NFKC'));
+const skyddatFalt=v=>skyddat(v)||typeof v==='string'&&new RegExp('(?:2026'+skilAr+'KS'+skilAr+'0*236|'+KS236+')(?!\\d)','i').test(v.normalize('NFKC'));
 // Ordet sekretess i alla former, eller OSL som är lagens förkortning. Mellanslag, radbyten och
 // bindestreck räknas inte, så att avstavade och spärrade ord också hittas. Hellre en paragraf
 // för mycket än en för lite: en offentlig paragraf kan en människa skriva in för hand.
@@ -95,9 +98,18 @@ export function utkast(text,meta){
  const antal=new Map();
  for(const s of sidor)for(const r of new Set(s.split('\n').map(norm).filter(Boolean)))antal.set(r,(antal.get(r)||0)+1);
  const grans=Math.max(3,Math.ceil(sidor.length*0.3));
- const brus=r=>{const n=norm(r);return !omSekretess(r)&&!skyddat(r)&&(SIDFOT.test(r)||antal.get(n)>=grans&&!arRubrik(ren(r))&&!PARAGRAF.test(r)&&!DNR.test(r)&&!DNR_I_RUBRIK.test(' '+ren(r)))};
+ // Ett ord kan vara avstavat över två eller tre rader. Raderna prövas ihop innan något rensas.
+ const marks=t=>omSekretess(t)||skyddat(t);
+ const delad=new Set();
+ sidor.forEach((s,i)=>{
+  const r=s.split('\n').map((text,q)=>({text,q})).filter(x=>x.text.trim()&&!SIDFOT.test(x.text));
+  const ihop=(fran,n)=>fran>=0&&fran+n<=r.length&&marks(r.slice(fran,fran+n).map(x=>x.text).join('\n'));
+  const behall=(fran,n)=>{for(const x of r.slice(fran,fran+n))delad.add(i+':'+x.q)};
+  r.forEach((_,k)=>{if(ihop(k,2))behall(k,2);else if(!ihop(k+1,2)&&ihop(k,3))behall(k,3)});
+ });
+ const brus=r=>{const n=norm(r);return !marks(r)&&(SIDFOT.test(r)||antal.get(n)>=grans&&!arRubrik(ren(r))&&!PARAGRAF.test(r)&&!DNR.test(r)&&!DNR_I_RUBRIK.test(' '+ren(r)))};
  const rader=[];
- sidor.forEach((s,i)=>{for(const r of s.split('\n'))if(!brus(r))rader.push({text:r,sida:i+1})});
+ sidor.forEach((s,i)=>{s.split('\n').forEach((r,q)=>{if(delad.has(i+':'+q)||!brus(r))rader.push({text:r,sida:i+1})})});
  // Paragrafer. Många protokoll börjar med en innehållsförteckning med samma nummer, och en
  // lång paragraf kan ha "§ 12 forts." på nästa sida. För varje nummer används den förekomst
  // som har mest text fram till nästa paragrafrad med ett annat nummer.
@@ -110,6 +122,8 @@ export function utkast(text,meta){
   return rader.slice(s.k+1,slut).reduce((n,r)=>n+ren(r.text).length,0)};
  // En rad i en innehållsförteckning är kort och har punktlinje eller sidnummer sist.
  const forteckning=(s,j)=>{const slut=starter[j+1]?.k??rader.length;const del=[s.rest,...rader.slice(s.k+1,slut).map(r=>ren(r.text))].filter(Boolean);
+  // En avsnittsrubrik, till exempel Beslut, visar att det är en riktig paragraf.
+  if(del.slice(1).some(arRubrik))return false;
   // Sidnumret står på paragrafraden eller raden efter. En kort paragraf med sekretess kan
   // annars se ut som en förteckning, till exempel "Sekretess enligt 26 kap. 1 §" och ett nummer.
   // Ett lagrum sist i rubriken, som "enligt 2 kap 7 § punkt 1 och 2", är inget sidnummer.
@@ -125,6 +139,11 @@ export function utkast(text,meta){
  let i=-1;best.forEach((b,q)=>{if(i<0||b.t>best[i].t||b.t===best[i].t&&b.n>best[i].n)i=q});
  let valda=[];while(i>=0){valda.unshift(kand[i]);i=best[i].fore}
  if(!valda.length)fel('Hittade inga paragrafer (rader som börjar med §).');
+ // Ett nummer som saknas kan vara en paragraf vars text har hamnat i paragrafen före.
+ const saknas=new Set(starter.filter(s=>!valda.some(v=>v.nummer===s.nummer)&&!kand.some(q=>q.nummer===s.nummer)).map(s=>s.nummer));
+ valda.forEach((s,q)=>{for(let n=(valda[q-1]?.nummer??s.nummer)+1;n<s.nummer;n++)saknas.add(n)});
+ if(saknas.size){const nr=[...saknas].sort((a,b)=>a-b);
+  varningar.push('Paragrafer som saknas i utkastet: '+nr.slice(0,10).map(n=>'§ '+n).join(', ')+(nr.length>10?' och '+(nr.length-10)+' till':'')+'. Texten kan ha hamnat i paragrafen före. Jämför med PDF-filen.')}
  // En markering om sekretess eller ett skyddat ärende kan stå i paragrafen, på en annan rad med
  // samma nummer (förteckningen) eller överst på sidan. Överst gäller den alla paragrafer som
  // börjar på sidan.
@@ -259,7 +278,8 @@ function satser(u){
  const problem=kontrollera(u);
  if(problem.length)fel('Utkastet kan inte importeras än:\n- '+problem.join('\n- '));
  const p=u.protokoll;
- const motesId=p.kalla_id+'-'+p.datum, dokId=p.kalla_id+'-'+p.datum+'-protokoll';
+ // En källa kan ha protokoll från flera organ samma dag. Därför ingår organet i id:t.
+ const motesId=p.kalla_id+'-'+p.organ_id+'-'+p.datum, dokId=motesId+'-protokoll';
  const ut=[
   '-- Skapad av scripts/protokoll.mjs för lokal provning. Kör den inte mot driften.',
   '-- Allt är OGRANSKAD. Satserna skriver inte över något: finns en rad redan avbryts körningen.',
