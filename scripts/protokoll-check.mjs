@@ -602,4 +602,15 @@ await check('Två organ med samma källa och dag går att importera var för sig
  // Samma protokoll en gång till stoppas fortfarande.
  assert.throws(()=>importeraLokalt(db,ett),/UNIQUE/);
 });
+await check('F1: det skyddade numret känns igen med komma eller ordet nr mellan delarna',()=>{
+ const g=genomgang(utkast(text,meta));
+ const problem=andra=>{const k=structuredClone(g);andra(k.paragrafer[0]);return kontrollera(k).some(p=>p.includes('skyddat'))};
+ for(const nr of ['KS dnr 2026/236','KS nr 2026/236','KS diarienr 2026/236','KS diarienummer: 2026/236','KS, dnr. 2026/236','KS 2026 nr 236','KS 2026, 236','2026 KS nr 236','2026, KS 0236','KS nr 236']){
+  assert.ok(problem(p=>{p.diarienummer=nr}),'diarienummer '+nr);
+  assert.ok(problem(p=>{p.beslut.ordalydelse='Se '+nr+' i underlaget.'}),'ordalydelse '+nr);
+  assert.equal(utkast('§ 12 Påhittad fråga\nSe '+nr+' i underlaget.\nBeslut\nPåhittat beslut.\n',meta).paragrafer[0].skyddat,true,'utkast '+nr);
+ }
+ for(const nr of ['KS dnr 2025/236','KS nr 2026/237','KS 2026 nr 2360','KS 2026, 237','PN dnr 2026/236','Beslut i KS, 236 kronor'])
+  assert.ok(!problem(p=>{p.beslut.ordalydelse='Se '+nr+' i underlaget.'}),nr);
+});
 done();

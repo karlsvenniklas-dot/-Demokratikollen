@@ -17,12 +17,15 @@ import {pathToFileURL} from 'node:url';
 export const TEXTMETOD='Automatisk textutvinning ur PDF, inte granskad';
 // Ärenden som inte får ändras av importen.
 // Överblockera hellre än att missa ett skyddat diarienummer. Acceptera år före/efter KS,
-// skiljetecken och inledande nollor, också i neutralt prefixerade interna id:n.
-const skil='[\\s./:_\\-\\u2010-\\u2015]*';
-const skyddat=v=>typeof v==='string'&&new RegExp('(?:^|[^\\p{L}\\p{N}])(?:2026'+skil+'KS'+skil+'0*236|KS'+skil+'(?:2026'+skil+')?0*236)(?![\\p{L}\\p{N}])','iu').test(v.normalize('NFKC'));
+// skiljetecken, orden nr och dnr och inledande nollor, också i neutralt prefixerade interna id:n.
+// Komma godtas bara när året står med: "KS, 236 kronor" är inget diarienummer.
+const skilMed=extra=>'(?:[\\s./:_\\-\\u2010-\\u2015'+extra+']|diarienummer|diarienr|dnr|nr)*';
+const skil=skilMed(''),skilAr=skilMed(',');
+const KS236='KS(?:'+skilAr+'2026'+skilAr+'|'+skil+')0*236';
+const skyddat=v=>typeof v==='string'&&new RegExp('(?:^|[^\\p{L}\\p{N}])(?:2026'+skilAr+'KS'+skilAr+'0*236|'+KS236+')(?![\\p{L}\\p{N}])','iu').test(v.normalize('NFKC'));
 // I id och diarienummer kan numret vara ihopskrivet med annat, till exempel "laholm2026ks0236" och
 // "ks0236b". Där räcker det att numret inte fortsätter med en siffra.
-const skyddatFalt=v=>skyddat(v)||typeof v==='string'&&new RegExp('KS'+skil+'(?:2026'+skil+')?0*236(?!\\d)','i').test(v.normalize('NFKC'));
+const skyddatFalt=v=>skyddat(v)||typeof v==='string'&&new RegExp('(?:2026'+skilAr+'KS'+skilAr+'0*236|'+KS236+')(?!\\d)','i').test(v.normalize('NFKC'));
 // Ordet sekretess i alla former, eller OSL som är lagens förkortning. Mellanslag, radbyten och
 // bindestreck räknas inte, så att avstavade och spärrade ord också hittas. Hellre en paragraf
 // för mycket än en för lite: en offentlig paragraf kan en människa skriva in för hand.
