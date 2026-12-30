@@ -613,4 +613,51 @@ await check('F1: det skyddade numret känns igen med komma eller ordet nr mellan
  for(const nr of ['KS dnr 2025/236','KS nr 2026/237','KS 2026 nr 2360','KS 2026, 237','PN dnr 2026/236','Beslut i KS, 236 kronor'])
   assert.ok(!problem(p=>{p.beslut.ordalydelse='Se '+nr+' i underlaget.'}),nr);
 });
+await check('Om skyddsmarkering eller diarienummer har fel typ avbryts hela importen',()=>{
+ const felaktiga=[
+  p=>{delete p.skyddat}, p=>{p.skyddat=null}, p=>{p.skyddat=0},
+  p=>{p.diarienummer=['2026 KS0236']}, p=>{p.diarienummer=['PN 2026/41']},
+  p=>{p.diarienummer={nummer:'2026 KS0236'}}, p=>{p.diarienummer=236},
+  p=>{delete p.diarienummer}
+ ];
+ for(const andra of felaktiga){
+  const u=genomgang(utkast(text,meta)),db=nyDatabas();
+  andra(u.paragrafer[0]);
+  assert.ok(kontrollera(u).some(p=>p.includes('skyddat')||p.includes('diarienummer')),String(andra));
+  assert.throws(()=>sql(u),/skyddat|diarienummer/);
+  assert.throws(()=>importeraLokalt(db,u),/skyddat|diarienummer/);
+  for(const tabell of ['arende','arendehandelse','dokument','mote'])assert.equal(db.prepare('SELECT count(*) n FROM '+tabell).get().n,0);
+  assert.equal(db.isTransaction,false);
+ }
+ // Den ordinarie formen och okänt diarienummer (null) fungerar fortfarande.
+ const u=genomgang(utkast(text,meta)),db=nyDatabas();
+ assert.deepEqual(kontrollera(u),[]);
+ importeraLokalt(db,u);
+ assert.equal(db.prepare("SELECT diarienummer FROM arende WHERE id='prov-bordlagt'").get().diarienummer,null);
+});
+await check('Diarienumret i utkastet jämförs med befintligt mål innan någon rad skrivs',()=>{
+ const g=(dnr)=>{
+  const db=nyDatabas();
+  db.prepare("INSERT INTO arende(id,organ_id,diarienummer,rubrik) VALUES ('prov-befintligt','prov-kf','PN 2026/41','Syntetiskt')").run();
+  const u=genomgang(utkast(text,meta));
+  // En tidigare paragraf skulle annars skapa ett nytt ärende.
+  Object.assign(u.paragrafer[2],{arende_id:'prov-befintligt',nytt_arende:false,diarienummer:dnr});
+  return {db,u};
+ };
+ for(const dnr of ['PN 2026/42','KN 2026/41','2026/41','PN 2025/41']){
+  const {db,u}=g(dnr);
+  const tabeller=['mote','dokument','arende','arendehandelse','beslut','forslag','belagg','sok_index'];
+  const snap=()=>tabeller.map(t=>db.prepare('SELECT * FROM '+t).all());
+  const fore=snap();
+  assert.throws(()=>importeraLokalt(db,u),/målärendet.*diarienummer|diarienummer.*målärendet/);
+  assert.deepEqual(snap(),fore);
+  assert.equal(db.isTransaction,false);
+ }
+ for(const dnr of ['PN 2026/41','2026 PN0041','PN-2026-00041',null]){
+  const {db,u}=g(dnr);
+  importeraLokalt(db,u);
+  assert.equal(db.prepare("SELECT diarienummer FROM arende WHERE id='prov-befintligt'").get().diarienummer,'PN 2026/41');
+  assert.equal(db.prepare("SELECT count(*) n FROM arendehandelse WHERE arende_id='prov-befintligt'").get().n,1);
+ }
+});
 done();

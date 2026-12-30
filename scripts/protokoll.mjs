@@ -62,7 +62,7 @@ const paragrafOk=v=>typeof v==='string'&&/^§ (?:0|[1-9]\d{0,3})$/.test(v);
 
 // Samma diarienummer kan skrivas "PN 2026/41" och "2026 PN0041". Formen används bara för att jämföra.
 const dnrForm=v=>{
- const t=String(v??'').normalize('NFKC').toUpperCase().trim();
+ const t=typeof v==='string'?v.normalize('NFKC').toUpperCase().trim():'';
  const m=t.match(/^([A-ZÅÄÖ]*)[\s./:_-]*(\d{4})[\s./:_-]+0*(\d+)$/),n=t.match(/^(\d{4})[\s./:_-]*([A-ZÅÄÖ]+)[\s./:_-]*0*(\d+)$/);
  return m?m[1]+' '+m[2]+'/'+m[3]:n?n[2]+' '+n[1]+'/'+n[3]:t.replace(/\s+/g,' ');
 };
@@ -238,6 +238,7 @@ export function kontrollera(u){
  if('sidor' in p)problem.push('Rå sidtext får inte ingå i utkastet.');
  for(const x of u.paragrafer){
   if(typeof x.hoppa_over!=='boolean')problem.push('hoppa_over ska vara true eller false.');
+  if(typeof x.skyddat!=='boolean')problem.push((x.paragraf||'Paragraf utan nummer')+': skyddat ska vara true eller false. Skapa om utkastet om markeringen saknas.');
   if(x.sekretess && x.hoppa_over!==true)problem.push('En sekretessmarkerad paragraf måste hoppas över.');
  }
  const med=u.paragrafer.filter(x=>!x.hoppa_over);
@@ -247,6 +248,7 @@ export function kontrollera(u){
   if(!paragrafOk(x.paragraf))problem.push(n+': paragraf ska vara i kanonisk form, t.ex. § 12.');
   if(x.sekretess!==false)problem.push(n+': sekretess ska vara false. Kontrollera i PDF-filen att paragrafen är offentlig, eller sätt hoppa_over till true.');
   if(!idOk(x.arende_id))problem.push(n+': arende_id saknas eller är ogiltigt.');
+  if(x.diarienummer!==null&&typeof x.diarienummer!=='string')problem.push(n+': diarienummer ska vara en sträng eller null.');
   const texter=[x.rubrik,...[x.beslut,...(x.forslag||[])].flatMap(s=>s?[s.ordalydelse,s.omskrivning]:[])];
   if(x.skyddat||skyddatFalt(x.arende_id)||skyddatFalt(x.diarienummer)||texter.some(skyddat))problem.push(n+': ärendet är skyddat och får inte ändras av importen.');
   if(typeof x.nytt_arende!=='boolean')problem.push(n+': nytt_arende ska vara true eller false.');
@@ -332,6 +334,8 @@ export function importeraLokalt(db,u){
    if(mal&&(skyddatFalt(mal.id)||skyddatFalt(mal.diarienummer)))fel(x.paragraf+': målärendet är skyddat.');
    if(!x.nytt_arende&&!mal)fel(x.paragraf+': befintligt målärende kunde inte kontrolleras.');
    if(!x.nytt_arende&&(!mal.diarienummer||typeof mal.diarienummer!=='string'||!mal.diarienummer.trim()))fel(x.paragraf+': befintligt målärende saknar diarienummer; skydd kan inte kontrolleras.');
+   // Ett okänt diarienummer är ingen konflikt, men två kända nummer måste stämma överens.
+   if(!x.nytt_arende&&dnrForm(x.diarienummer)&&dnrForm(x.diarienummer)!==dnrForm(mal.diarienummer))fel(x.paragraf+': utkastets diarienummer stämmer inte med målärendet.');
    if(x.nytt_arende&&(mal||nya.has(x.arende_id)))fel(x.paragraf+': ärende-id finns redan (UNIQUE).');
    if(x.nytt_arende)nya.add(x.arende_id);
   }

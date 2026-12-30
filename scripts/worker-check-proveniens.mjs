@@ -130,4 +130,26 @@ await check('R22-3: ett nyare beslut utan text syns med sin källa i alla vyer',
  db.exec("UPDATE arendehandelse SET datum='2025-12-10' WHERE id='ui-tva-2'");
  for(const vag of ['/arende/ui-tva','/rattelser?arende=ui-tva','/granska/ui-tva','/arende/ui-tva?blad=1'])assert.doesNotMatch((await view(vag)).body,/Nyare beslut|Äldre beslut/i,vag);
 });
+await check('Registrerat beslut med annan händelsetyp syns utan att ett obelagt beslut antas',async()=>{
+ for(const [typ,justerat,suffix] of [['BEREDNING',1,'bered'],['FORSLAG',0,'forslag']]){
+  const id='ui-avvikande-'+suffix, rubrik='Syntetiskt avvikande '+suffix, beslutsText='Syntetisk beslutstext '+suffix;
+  db.prepare("INSERT INTO arende(id,organ_id,diarienummer,rubrik) VALUES (?,'prov-ui-organ',?,?)").run(id,id,rubrik);
+  db.prepare("INSERT INTO arendehandelse(id,arende_id,dokument_id,datum,paragraf,sida,handelsetyp) VALUES (?,?,'ui-beslut','2026-04-15','§ 12',12,?)").run('h-'+id,id,typ);
+  db.prepare("INSERT INTO beslut(id,handelse_id,text,justerat) VALUES (?,?,?,?)").run('b-'+id,'h-'+id,beslutsText,justerat);
+  const {status,body}=await view('/kommun/laholm/beslutstidslinje');
+  assert.equal(status,200);
+  assert.ok(section(body,'Beslutstidslinje').includes('/arende/'+id),typ);
+  const sida=(await view('/arende/'+id)).body;
+  assert.ok(section(sida,'Beslut').includes(beslutsText),typ);
+  assert.match(section(sida,'Ärendets tidslinje'),justerat?/Justerat beslut/:/Preliminärt beslut/);
+  assert.doesNotMatch(sida,/Inget beslut finns i det insamlade underlaget|Inget beslut är inlagt för ärendet/);
+  assert.doesNotMatch(section(sida,'Ärendets tidslinje'),/Förslag till beslut<\/span>/);
+  for(const vag of ['/granska/'+id,'/arende/'+id+'?blad=1'])assert.ok((await view(vag)).body.includes(beslutsText),vag);
+  const lagrad=db.prepare('SELECT handelsetyp,granskningsstatus FROM arendehandelse WHERE id=?').get('h-'+id);
+  assert.equal(lagrad.handelsetyp,typ);
+  assert.equal(lagrad.granskningsstatus,'OGRANSKAD');
+ }
+ const timeline=section((await view('/kommun/laholm/beslutstidslinje')).body,'Beslutstidslinje');
+ assert.doesNotMatch(timeline,/\/arende\/ui-arende"|§ 99/);
+});
 done();
