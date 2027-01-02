@@ -4,9 +4,11 @@ CREATE TABLE dem_granskningsbelagg (
  dokument_id TEXT NOT NULL REFERENCES dokument(id),
  belagg_id TEXT REFERENCES belagg(id),
  dokument_sha256 TEXT NOT NULL CHECK(length(dokument_sha256)=64 AND dokument_sha256 NOT GLOB '*[^0-9a-f]*'),
- referens TEXT NOT NULL CHECK(length(trim(referens))>0),
- anteckning TEXT NOT NULL CHECK(length(trim(anteckning))>0),
- skapad_utc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+ referens TEXT NOT NULL CHECK(length(trim(referens,char(32,9,10,11,12,13,160)))>0),
+ anteckning TEXT NOT NULL CHECK(length(trim(anteckning,char(32,9,10,11,12,13,160)))>0),
+ skapad_utc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  CHECK((skapad_utc IS strftime('%Y-%m-%dT%H:%M:%fZ',skapad_utc) OR skapad_utc IS strftime('%Y-%m-%dT%H:%M:%SZ',skapad_utc))
+   AND substr(skapad_utc,12,2)<'24'),
  granskningsstatus TEXT NOT NULL DEFAULT 'OGRANSKAD' CHECK(granskningsstatus='OGRANSKAD')
 );
 CREATE INDEX dem_gb_doc ON dem_granskningsbelagg(dokument_id,dokument_sha256,belagg_id);

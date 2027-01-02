@@ -12,10 +12,11 @@ const proposalSelect=`SELECT a.id,a.rubrik,a.diarienummer,o.niva,o.omrade_kod,
   f.id AS proposal,f.organ_namn AS organ,f.paragraf,f.sida,f.text AS proposalText,
   e.ordalydelse,e.textmetod,e.tryckt_sida,e.tryckt_slutsida,d.url_original,d.titel AS dokument,d.doktyp,d.mote_id,
   d.datum,h.datum AS citedDate,h.paragraf AS citedSection,'OGRANSKAD' AS granskningsstatus,
-  f.dokument_id,'Förslag till beslut' AS process
+  f.dokument_id,'Förslag till beslut' AS process,
+  (SELECT group_concat(x.ordalydelse,' … ') FROM belagg x WHERE x.objekt_typ='FORSLAG' AND x.objekt_id=f.id AND x.dokument_id=d.id AND x.sida=f.sida AND x.id<>e.id) AS ovrig_ordalydelse
   FROM forslag f JOIN arendehandelse h ON h.id=f.handelse_id JOIN arende a ON a.id=h.arende_id
   JOIN organ o ON a.organ_id=o.id JOIN dokument d ON d.id=COALESCE(f.dokument_id,h.dokument_id)
-  LEFT JOIN belagg e ON e.objekt_id=f.id AND e.objekt_typ='FORSLAG' AND e.dokument_id=d.id AND e.sida=f.sida`;
+  LEFT JOIN belagg e ON e.id=(SELECT min(x.id) FROM belagg x WHERE x.objekt_typ='FORSLAG' AND x.objekt_id=f.id AND x.dokument_id=d.id AND x.sida=f.sida)`;
 function withProposalSource(r){
  if(!r.dokument_id){
    r.dateLabel='Återges i protokoll '+date(r.citedDate);
@@ -34,7 +35,7 @@ function matchRecord(r,terms,phrase,rank,area) {
  const exactDate=phrase.match(/\b\d{4}-\d{2}-\d{2}\b/);
  if(exactDate&&![r.datum,r.datum_i_dokumentet].includes(exactDate[0]))return null;
  const fields=[id,r.extern_id,r.rubrik||r.titel,r.organ,area,r.paragraf,r.doktyp,r.motionarer,r.datum,r.datum_i_dokumentet,
-   r.protokollrubrik,r.ordalydelse,r.villkor_ordagrant,r.ur_arendebeskrivningen,r.proposalText||r.beslutstext];
+   r.protokollrubrik,r.ordalydelse,r.ovrig_ordalydelse,r.villkor_ordagrant,r.ur_arendebeskrivningen,r.proposalText||r.beslutstext];
  const source=fields.map(fold).join(' ');
  if(terms.length&&rank==null){
    const parts=words(source);
@@ -51,7 +52,7 @@ function matchRecord(r,terms,phrase,rank,area) {
 }
 function excerpt(r,terms){
  if(!terms.length)return '';
- const fields=[['Protokollets rubrik',r.protokollrubrik],['Ordalydelse',r.ordalydelse],['Villkor',r.villkor_ordagrant],['Ur ärendebeskrivningen · omskrivning',r.ur_arendebeskrivningen],['Omskrivning',r.beslutstext||r.proposalText]];
+ const fields=[['Protokollets rubrik',r.protokollrubrik],['Ordalydelse',r.ordalydelse],['Ordalydelse i annat belägg på samma sida',r.ovrig_ordalydelse],['Villkor',r.villkor_ordagrant],['Ur ärendebeskrivningen · omskrivning',r.ur_arendebeskrivningen],['Omskrivning',r.beslutstext||r.proposalText]];
  for(const [label,s] of fields) {
   if(!s)continue;
   const start=[...fold(s).matchAll(/[\p{L}\p{N}]+/gu)].find(m=>terms.some(t=>m[0].startsWith(t)))?.index;
