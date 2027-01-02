@@ -12,6 +12,7 @@ node --check dist/server/index.js
 node scripts/check.mjs
 node scripts/client-check.mjs
 python3 tests/pollux/DEM-002/test.py
+node scripts/worker-check-knappar.mjs
 ```
 
 Ändra källfiler i worker/. Bygget skapar dist/ lokalt. Testet i scripts/check.mjs bygger upp en databas i minnet med SCB:s geografiska register och provar sidvisning utan insamlade ärenden. Kör inga externa importer. Protokollprov enligt AGENTS.md är tillåtna, men inga protokoll eller texter ur dem får läggas i arkivet. Skicka aldrig privata underlag, driftuppgifter eller databasfiler till detta arkiv, dess ärenden eller ändringsförslag.

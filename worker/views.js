@@ -11,7 +11,7 @@ function shell(title,body,path,status=200,active=path){
  <main id="innehall" class="${path==='/'?'home':'wrap'}" tabindex="-1">${body}</main>
  <div role="status" id="notice"></div>
  <footer><div class="wrap foot"><a class="brand" href="/">${logo}Demokratikollen</a><nav aria-label="Sidfot">${footerLinks.map(([url,label])=>link(url,label)).join('')}</nav></div></footer>
- </body></html>`,{status,headers:{'content-type':'text/html; charset=utf-8','cache-control':'private, no-store','content-security-policy':"default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'self' https://chatgpt.com",'x-content-type-options':'nosniff','referrer-policy':'no-referrer'}});
+ </body></html>`,{status,headers:{'content-type':'text/html; charset=utf-8','cache-control':'private, no-store','content-security-policy':"default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'self' https://chatgpt.com",'x-content-type-options':'nosniff','referrer-policy':'same-origin'}});
 }
 const heading=(label,title,description='')=>`<div class="heading"><p class="eyebrow">${esc(label)}</p><h1>${esc(title)}</h1>${description?`<p class="lede">${esc(description)}</p>`:''}</div>`;
 const box=(title,text)=>`<div class="empty">${icon('info',22)}<div><strong>${esc(title)}</strong>${text?`<p>${esc(text)}</p>`:''}</div></div>`;
